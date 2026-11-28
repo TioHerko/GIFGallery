@@ -5,7 +5,7 @@ struct GalleryView: View {
     @Bindable var viewModel: GalleryViewModel
     @AppStorage("gridSize") private var gridSizeRaw = GridSize.medium.rawValue
     @State private var showSettings = false
-    @State private var sharingGIF: GIFItem?
+    @State private var sharing: PendingShare?
     @State private var toastMessage: String?
     @State private var toastTask: Task<Void, Never>?
     @Environment(\.scenePhase) private var scenePhase
@@ -55,7 +55,14 @@ struct GalleryView: View {
                                         viewModel.copyRawURL(gif)
                                         flash("Direct URL copied")
                                     },
-                                    onSendToDiscord: { sharingGIF = gif },
+                                    onSendToDiscord: { share(gif) },
+                                    onCopyGIF: {
+                                        Task {
+                                            if await viewModel.copyGIF(gif) {
+                                                flash("GIF copied")
+                                            }
+                                        }
+                                    },
                                     onEditTags: { viewModel.editingTagsGIF = gif },
                                     onRename: { viewModel.renamingGIF = gif },
                                     onDelete: { viewModel.deletingGIF = gif }
@@ -131,19 +138,15 @@ struct GalleryView: View {
         .sheet(item: $viewModel.renamingGIF) { gif in
             RenameSheet(gif: gif, viewModel: viewModel)
         }
-        .sheet(item: $sharingGIF) { gif in
-            // Share the raw GIF URL — Discord (and most chat apps) unfurl it
-            // into the animated embed, same as pasting it.
-            if let url = URL(string: gif.url) {
-                ShareSheet(items: [url]) { completed in
-                    sharingGIF = nil
-                    if completed {
-                        viewModel.trackShare(gif)
-                        flash("Shared")
-                    }
+        .sheet(item: $sharing) { share in
+            ShareSheet(items: [share.item]) { completed in
+                sharing = nil
+                if completed {
+                    viewModel.trackShare(share.gif)
+                    flash("Shared")
                 }
-                .presentationDetents([.medium, .large])
             }
+            .presentationDetents([.medium, .large])
         }
         .confirmationDialog(
             "Delete GIF?",
@@ -179,6 +182,20 @@ struct GalleryView: View {
         }
     }
 
+    /// Builds the share item once, when Share is tapped — not in the sheet's
+    /// body, which re-renders — so the GIF file for Messages is downloaded
+    /// and written exactly once.
+    private func share(_ gif: GIFItem) {
+        guard let url = URL(string: gif.url) else { return }
+        sharing = PendingShare(
+            gif: gif,
+            item: GIFActivityItemProvider(
+                webURL: url,
+                file: Task { try? await viewModel.exportGIFFile(gif) }
+            )
+        )
+    }
+
     private func flash(_ msg: String) {
         toastMessage = msg
         toastTask?.cancel()
@@ -188,4 +205,13 @@ struct GalleryView: View {
             toastMessage = nil
         }
     }
+}
+
+/// A share in progress: the GIF and the share-sheet item built for it.
+private struct PendingShare: Identifiable {
+    let gif: GIFItem
+    /// The raw GIF URL for most targets, the GIF file for Messages — see
+    /// GIFActivityItemProvider.
+    let item: GIFActivityItemProvider
+    var id: String { gif.id }
 }

@@ -59,6 +59,18 @@ struct GalleryView: View {
                                             }
                                         }
                                     },
+                                    // The URL pastes into Messages as a link
+                                    // card; the copied file pastes as the GIF.
+                                    onCopyGIF: {
+                                        Task {
+                                            if await viewModel.copyGIF(gif) {
+                                                flash("GIF copied")
+                                            }
+                                        }
+                                    },
+                                    onSendToMessages: {
+                                        Task { await viewModel.sendToMessages(gif) }
+                                    },
                                     onEditTags: { viewModel.editingTagsGIF = gif },
                                     onRename: { viewModel.renamingGIF = gif },
                                     onDelete: { viewModel.deletingGIF = gif }

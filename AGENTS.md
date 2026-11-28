@@ -17,7 +17,7 @@ gif/                    # repo root
   clients/
     GIFKit/             # shared Swift package (API client, models, viewmodel, keychain)
     macos/              # macOS app ("GIF Lobster") — SwiftUI + App Intents
-    ios/                # iOS app — SwiftUI + share extension
+    ios/                # iOS app — SwiftUI + share extension + Messages extension
   .github/workflows/
     docker.yml          # multi-arch Docker build on push to main
     swift.yml           # macOS app build, sign, notarize, DMG on push to main
@@ -61,6 +61,7 @@ export DEVELOPMENT_TEAM=XXXXXXXXXX
 - **Production hardening is gated on `DJANGO_SECRET_KEY`**: setting it enables Secure cookies, HSTS, and `SECURE_PROXY_SSL_HEADER`; without it the app runs in dev mode with a public fallback key. The Docker container refuses to start without it.
 - **Uploads are validated**: GIF magic bytes + `GIF_MAX_UPLOAD_BYTES` size cap, enforced in `upload_view`
 - **Upload title/tag suggestions are Swift-client-only**: the clients propose a title and tags per file on-device (Vision OCR of a few frames + filename words, fed to the Foundation Models LLM). The server is unchanged — the client applies per-file titles/tags after `/upload/` via the rename and tags endpoints. See "Swift clients" below.
+- **Messages gets the GIF file, never its URL**: Messages renders any link — even to the embed page with its Open Graph tags — as a link card (filename, "GIF Image · 1.4 MB", domain); only an attached file arrives as the animated GIF. The Swift clients write the full GIF to a temp `<title>.gif` (`GIFKit/System/GIFExport.swift`, swept after a day) and hand that over: the iOS share sheet swaps in the file for the Messages activity only (`GIFActivityItemProvider` in `ShareSheet.swift`; every other target still gets the URL, so Discord keeps unfurling it), both apps have Copy GIF, macOS has Send to Messages… (`NSSharingService` compose), and the iOS Messages extension (`clients/ios/MessagesExtension`, GIF Lobster in the Messages + menu) inserts the file into the draft. There is no macOS Messages extension: macOS 27 registers a Developer ID-signed Mac Catalyst `message-payload-provider` appex with pluginkit but Messages never lists it in the + menu (tested 2026-11-28).
 - **Bearer-token requests never fall back to session auth** (they're CSRF-exempt, so session fallback would be a CSRF bypass — see `gallery/auth.py`)
 - **Async views must resolve `request.user`**: `request.user` is a `SimpleLazyObject` that triggers synchronous DB access when resolved. In async views, use `await request.auser()` or rely on `auth_required` (which sets `request.user = user` for both bearer and session auth). `gallery_view` uses `@login_required` (synchronous) so it manually resolves via `await request.auser()`.
 - **CDN assets are version-pinned with SRI hashes** in `base.html`; upgrading requires recomputing the integrity hash
@@ -129,7 +130,10 @@ The shared `GIFKit` package provides:
 - `GIFIngest`: Validates GIF magic bytes on incoming share-sheet items before upload.
 - `UploadSuggester`: Proposes a title and tags for a file being uploaded. OCRs up to six frames (Vision `RecognizeTextRequest`), extracts words from the filename (generated names like `IMG_1234`, `photo-3` or UUIDs are dropped), and asks the on-device Foundation Models LLM for a `@Generable` title + tags, passing existing tag names so it reuses them. Returns nil when the model is unavailable (before macOS/iOS 26, Apple Intelligence off, model downloading), when there's no text to go on, or when the model declines. FoundationModels is weak-linked, so the apps still launch on older OSes. Logs under subsystem `me.herko.gif`, category `suggestions`.
 - `UploadDetails` / `UploadItemFields`: Per-file title/tag state and fields for the upload sheets (macOS, iOS, both share extensions). Analyzes files one at a time and only fills fields the user hasn't typed into. Queued ids are tracked apart from field contents, because macOS writes a field's binding back as soon as it takes focus. `APIClient.upload(..., details:)` applies them after the upload — `/upload/` returns ids in upload order — best-effort, so a failed rename never prompts a duplicate upload. The fields are hidden where suggestions are unavailable.
+- `GIFExport`: Writes a GIF's bytes to `<temp>/GIFExport/<id>/<title>.gif` (title sanitized for a filename, id as fallback) for handing to Messages. `GalleryViewModel.exportGIFFile(_:)` downloads the full-size GIF and calls it; `copyGIF(_:)` puts the file (macOS) or the GIF bytes (iOS) on the pasteboard. `MessagesShare` (macOS) opens the Messages compose panel with the file and counts the share once it's sent.
 
 `GIFKit` has a test target (`cd clients/GIFKit && swift test`), run in CI before the macOS build.
+
+The iOS app embeds a Messages extension (`clients/ios/MessagesExtension`, product type `app-extension.messages`, bundle id `me.herko.GIFGallery.MessagesExtension`): a search + tag + grid picker on the shared `GalleryViewModel`; tapping a GIF inserts its file with `MSConversation.insertAttachment` and closes the drawer. It shares the app group (server URL + keychain token) like the share extension, and its 4:3 icon set is the app icon letterboxed on the icon's background colour.
 
 The macOS app includes App Intents (Shortcuts): Find GIFs, Random GIF, Upload GIFs. The `GIFLobsterIntents.swift` file is duplicated between macOS and iOS (not shared via GIFKit) because App Intents metadata extraction requires the file to be in the app module.

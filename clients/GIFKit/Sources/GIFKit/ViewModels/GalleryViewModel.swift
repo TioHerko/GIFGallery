@@ -198,6 +198,52 @@ public final class GalleryViewModel {
     }
     #endif
 
+    /// Downloads the full-size GIF to a temporary `.gif` file. Messages needs
+    /// the file, not the URL: a URL becomes a link card, a file arrives as
+    /// the animated GIF itself.
+    public func exportGIFFile(_ gif: GIFItem) async throws -> URL {
+        guard let data = await loadFullGIFData(for: gif) else {
+            throw GIFExport.ExportError.downloadFailed
+        }
+        return try GIFExport.write(data, for: gif)
+    }
+
+    /// Puts the GIF itself on the pasteboard, so pasting into Messages (or
+    /// Mail, Notes…) attaches the animation instead of a link. macOS copies
+    /// the file, which is how Finder copies one; iOS copies the GIF bytes
+    /// under the GIF type, which is what Messages pastes from.
+    public func copyGIF(_ gif: GIFItem) async -> Bool {
+        do {
+            #if canImport(AppKit)
+            let file = try await exportGIFFile(gif)
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.writeObjects([file as NSURL])
+            #elseif canImport(UIKit)
+            guard let data = await loadFullGIFData(for: gif) else {
+                throw GIFExport.ExportError.downloadFailed
+            }
+            UIPasteboard.general.setData(data, forPasteboardType: "com.compuserve.gif")
+            #endif
+            trackShare(gif)
+            return true
+        } catch {
+            errorMessage = error.localizedDescription
+            return false
+        }
+    }
+
+    #if os(macOS)
+    /// Opens the Messages compose panel with the GIF attached.
+    public func sendToMessages(_ gif: GIFItem) async {
+        do {
+            let file = try await exportGIFFile(gif)
+            try MessagesShare.compose(file) { [weak self] in self?.trackShare(gif) }
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+    #endif
+
     /// Records a completed share (e.g. via the iOS share sheet) against the
     /// server's copy counter.
     public func trackShare(_ gif: GIFItem) {

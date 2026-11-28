@@ -10,6 +10,8 @@
 		A100000000000000000000B1 /* GIFKit in Frameworks */ = {isa = PBXBuildFile; productRef = A100000000000000000000D2 /* GIFKit */; };
 		A200000000000000000000B1 /* GIFKit in Frameworks */ = {isa = PBXBuildFile; productRef = A200000000000000000000D2 /* GIFKit */; };
 		A200000000000000000000B2 /* ShareExtension.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = A200000000000000000000A2 /* ShareExtension.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		A300000000000000000000B1 /* GIFKit in Frameworks */ = {isa = PBXBuildFile; productRef = A300000000000000000000D2 /* GIFKit */; };
+		A300000000000000000000B2 /* MessagesExtension.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = A300000000000000000000A2 /* MessagesExtension.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -19,6 +21,13 @@
 			proxyType = 1;
 			remoteGlobalIDString = A200000000000000000000A7;
 			remoteInfo = ShareExtension;
+		};
+		A300000000000000000000E2 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = A100000000000000000000AA /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = A300000000000000000000A7;
+			remoteInfo = MessagesExtension;
 		};
 /* End PBXContainerItemProxy section */
 
@@ -30,6 +39,7 @@
 			dstSubfolderSpec = 13;
 			files = (
 				A200000000000000000000B2 /* ShareExtension.appex in Embed Foundation Extensions */,
+				A300000000000000000000B2 /* MessagesExtension.appex in Embed Foundation Extensions */,
 			);
 			name = "Embed Foundation Extensions";
 			runOnlyForDeploymentPostprocessing = 0;
@@ -39,6 +49,7 @@
 /* Begin PBXFileReference section */
 		A100000000000000000000A2 /* GIFGallery.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = GIFGallery.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		A200000000000000000000A2 /* ShareExtension.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = ShareExtension.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		A300000000000000000000A2 /* MessagesExtension.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = MessagesExtension.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
@@ -56,11 +67,19 @@
 			);
 			target = A200000000000000000000A7 /* ShareExtension */;
 		};
+		A300000000000000000000E3 /* PBXFileSystemSynchronizedBuildFileExceptionSet */ = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = (
+				Info.plist,
+			);
+			target = A300000000000000000000A7 /* MessagesExtension */;
+		};
 /* End PBXFileSystemSynchronizedBuildFileExceptionSet section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
 		A100000000000000000000A3 /* GIFGallery */ = {isa = PBXFileSystemSynchronizedRootGroup; exceptions = (2746FA9D300C0751002F453C /* PBXFileSystemSynchronizedBuildFileExceptionSet */, ); explicitFileTypes = {}; explicitFolders = (); path = GIFGallery; sourceTree = "<group>"; };
 		A200000000000000000000A3 /* ShareExtension */ = {isa = PBXFileSystemSynchronizedRootGroup; exceptions = (A200000000000000000000E3 /* PBXFileSystemSynchronizedBuildFileExceptionSet */, ); explicitFileTypes = {}; explicitFolders = (); path = ShareExtension; sourceTree = "<group>"; };
+		A300000000000000000000A3 /* MessagesExtension */ = {isa = PBXFileSystemSynchronizedRootGroup; exceptions = (A300000000000000000000E3 /* PBXFileSystemSynchronizedBuildFileExceptionSet */, ); explicitFileTypes = {}; explicitFolders = (); path = MessagesExtension; sourceTree = "<group>"; };
 /* End PBXFileSystemSynchronizedRootGroup section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -80,6 +99,14 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		A300000000000000000000A4 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				A300000000000000000000B1 /* GIFKit in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
@@ -88,6 +115,7 @@
 			children = (
 				A100000000000000000000A3 /* GIFGallery */,
 				A200000000000000000000A3 /* ShareExtension */,
+				A300000000000000000000A3 /* MessagesExtension */,
 				A100000000000000000000A6 /* Products */,
 			);
 			sourceTree = "<group>";
@@ -97,6 +125,7 @@
 			children = (
 				A100000000000000000000A2 /* GIFGallery.app */,
 				A200000000000000000000A2 /* ShareExtension.appex */,
+				A300000000000000000000A2 /* MessagesExtension.appex */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -117,6 +146,7 @@
 			);
 			dependencies = (
 				A200000000000000000000E1 /* PBXTargetDependency */,
+				A300000000000000000000E1 /* PBXTargetDependency */,
 			);
 			fileSystemSynchronizedGroups = (
 				A100000000000000000000A3 /* GIFGallery */,
@@ -152,6 +182,29 @@
 			productReference = A200000000000000000000A2 /* ShareExtension.appex */;
 			productType = "com.apple.product-type.app-extension";
 		};
+		A300000000000000000000A7 /* MessagesExtension */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = A300000000000000000000C1 /* Build configuration list for PBXNativeTarget "MessagesExtension" */;
+			buildPhases = (
+				A300000000000000000000A8 /* Sources */,
+				A300000000000000000000A4 /* Frameworks */,
+				A300000000000000000000A5 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				A300000000000000000000A3 /* MessagesExtension */,
+			);
+			name = MessagesExtension;
+			packageProductDependencies = (
+				A300000000000000000000D2 /* GIFKit */,
+			);
+			productName = MessagesExtension;
+			productReference = A300000000000000000000A2 /* MessagesExtension.appex */;
+			productType = "com.apple.product-type.app-extension.messages";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -167,6 +220,9 @@
 					};
 					A200000000000000000000A7 = {
 						CreatedOnToolsVersion = 16.2;
+					};
+					A300000000000000000000A7 = {
+						CreatedOnToolsVersion = 27.2;
 					};
 				};
 			};
@@ -189,6 +245,7 @@
 			targets = (
 				A100000000000000000000A7 /* GIFGallery */,
 				A200000000000000000000A7 /* ShareExtension */,
+				A300000000000000000000A7 /* MessagesExtension */,
 			);
 		};
 /* End PBXProject section */
@@ -202,6 +259,13 @@
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 		A200000000000000000000A5 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		A300000000000000000000A5 /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -225,6 +289,13 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		A300000000000000000000A8 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
@@ -232,6 +303,11 @@
 			isa = PBXTargetDependency;
 			target = A200000000000000000000A7 /* ShareExtension */;
 			targetProxy = A200000000000000000000E2 /* PBXContainerItemProxy */;
+		};
+		A300000000000000000000E1 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = A300000000000000000000A7 /* MessagesExtension */;
+			targetProxy = A300000000000000000000E2 /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
 
@@ -400,6 +476,58 @@
 			};
 			name = Release;
 		};
+		A300000000000000000000C4 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = "iMessage App Icon";
+				CODE_SIGN_ENTITLEMENTS = MessagesExtension/MessagesExtension.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = 4A27X5PJP3;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = MessagesExtension/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = "GIF Lobster";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 2.2.1;
+				PRODUCT_BUNDLE_IDENTIFIER = me.herko.GIFGallery.MessagesExtension;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		A300000000000000000000C5 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = "iMessage App Icon";
+				CODE_SIGN_ENTITLEMENTS = MessagesExtension/MessagesExtension.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = 4A27X5PJP3;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = MessagesExtension/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = "GIF Lobster";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 2.2.1;
+				PRODUCT_BUNDLE_IDENTIFIER = me.herko.GIFGallery.MessagesExtension;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -430,6 +558,15 @@
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
 		};
+		A300000000000000000000C1 /* Build configuration list for PBXNativeTarget "MessagesExtension" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				A300000000000000000000C4 /* Debug */,
+				A300000000000000000000C5 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
 /* End XCConfigurationList section */
 
 /* Begin XCLocalSwiftPackageReference section */
@@ -445,6 +582,10 @@
 			productName = GIFKit;
 		};
 		A200000000000000000000D2 /* GIFKit */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = GIFKit;
+		};
+		A300000000000000000000D2 /* GIFKit */ = {
 			isa = XCSwiftPackageProductDependency;
 			productName = GIFKit;
 		};
