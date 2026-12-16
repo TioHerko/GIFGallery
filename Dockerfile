@@ -3,9 +3,10 @@
 # GIF Gallery — Django application container.
 #
 # Runs on GraalPy (GraalVM's Python 3.13 implementation) on Debian trixie.
-# A builder stage installs GraalPy, a C/Rust toolchain and Poetry, and builds
-# the locked dependencies into a GraalPy venv (GraalPy has no PyPI binary
-# wheels for the native packages, so they compile from source). The runtime
+# A builder stage installs GraalPy, a C/Rust toolchain and Poetry, exports the
+# locked dependencies and builds them into a GraalPy venv with GraalPy's pip
+# (PyPI has CPython wheels for the native packages, which GraalPy cannot load,
+# so most compile from source). The runtime
 # stage copies GraalPy and the venv, collects static files, and serves the
 # app over ASGI with uvicorn. Persistent data (SQLite DB + uploaded GIFs) is
 # expected on a mounted volume via DJANGO_DB_PATH / DJANGO_MEDIA_ROOT.
@@ -39,11 +40,11 @@ FROM debian:trixie-slim AS builder
 
 # Poetry runs on Debian's CPython in its own venv under /opt/poetry, so its
 # own dependencies (cryptography etc.) never need building for GraalPy. It
-# then installs the app's dependencies into an in-project GraalPy venv.
+# only exports the lockfile: Poetry installs CPython-only (cp313) wheels into
+# a GraalPy venv, which GraalPy cannot load. GraalPy's own pip picks the
+# right wheel tags and applies GraalPy's patches for packages that need them.
 ENV POETRY_HOME=/opt/poetry \
-    POETRY_VIRTUALENVS_IN_PROJECT=1 \
-    POETRY_NO_INTERACTION=1 \
-    POETRY_CACHE_DIR=/root/.cache/pypoetry
+    POETRY_NO_INTERACTION=1
 
 # Toolchain for the native dependencies: C compiler and autotools (uvloop's
 # bundled libuv, httptools, pyyaml, websockets), JPEG/zlib headers (Pillow),
@@ -57,19 +58,25 @@ COPY --from=graalpy /opt/graalpy /opt/graalpy
 
 # Pinned to the version the lockfile was generated with.
 RUN python3 -m venv "$POETRY_HOME" \
-    && "$POETRY_HOME/bin/pip" install --no-cache-dir poetry==2.4.1
+    && "$POETRY_HOME/bin/pip" install --no-cache-dir \
+       poetry==2.4.1 poetry-plugin-export==1.10.2
 
 WORKDIR /app
 
-# Poetry refuses to install from a lockfile that is out of date with
-# pyproject.toml, so a stale lock fails the build rather than silently
-# re-resolving. --compile precompiles bytecode for faster startup. The
+# Export the locked main dependencies with hashes (a lockfile out of date with
+# pyproject.toml fails the export), then install exactly those with GraalPy's
+# pip. --no-deps because the export is already the full resolved set. The
 # project itself is never installed (package-mode = false).
-RUN --mount=type=cache,target=/root/.cache/pypoetry \
+# uvloop is dropped (its requirement line plus indented --hash lines): it
+# calls PyOS_BeforeFork/PyOS_AfterFork_*, which GraalPy's C API lacks, so it
+# can't compile. uvicorn's default --loop auto falls back to asyncio.
+RUN --mount=type=cache,target=/root/.cache/pip \
     --mount=type=bind,source=poetry.lock,target=poetry.lock \
     --mount=type=bind,source=pyproject.toml,target=pyproject.toml \
-    "$POETRY_HOME/bin/poetry" env use /opt/graalpy/bin/graalpy \
-    && "$POETRY_HOME/bin/poetry" install --only main --compile
+    "$POETRY_HOME/bin/poetry" export --only main -f requirements.txt -o /tmp/all.txt \
+    && awk '/^[^ ]/ { skip = /^uvloop==/ } !skip' /tmp/all.txt > /tmp/requirements.txt \
+    && /opt/graalpy/bin/graalpy -m venv /app/.venv \
+    && /app/.venv/bin/pip install --no-deps --require-hashes -r /tmp/requirements.txt
 
 # ---------------------------------------------------------------------------
 # Runtime.
@@ -89,6 +96,10 @@ RUN apt update && apt -y install --no-install-recommends \
 # The venv's interpreter points at /opt/graalpy, so it keeps the same path.
 COPY --from=graalpy /opt/graalpy /opt/graalpy
 COPY --from=builder /app/.venv /app/.venv
+
+# Fail the build, not the container start, if a native extension can't load
+# (Pillow's _imaging is the one Django needs at startup).
+RUN python -c "from PIL import _imaging; import httptools, watchfiles, websockets"
 
 WORKDIR /app
 
