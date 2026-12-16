@@ -2,44 +2,95 @@
 
 # GIF Gallery — Django application container.
 #
-# Uses the official Python 3.14 image, installs dependencies with Poetry from
-# the locked pyproject/poetry.lock, collects static files, and serves the app
-# over ASGI with uvicorn. Persistent data (SQLite DB + uploaded GIFs) is
+# Runs on GraalPy (GraalVM's Python 3.13 implementation) on Debian trixie.
+# A builder stage installs GraalPy, a C/Rust toolchain and Poetry, and builds
+# the locked dependencies into a GraalPy venv (GraalPy has no PyPI binary
+# wheels for the native packages, so they compile from source). The runtime
+# stage copies GraalPy and the venv, collects static files, and serves the
+# app over ASGI with uvicorn. Persistent data (SQLite DB + uploaded GIFs) is
 # expected on a mounted volume via DJANGO_DB_PATH / DJANGO_MEDIA_ROOT.
 
-FROM python:3.14-slim-trixie
+ARG GRAALPY_VERSION=25.6.5
+ARG GRAALPY_PYTHON=3.13
 
-# Poetry/runtime environment:
-#  - Poetry lives in its own venv under /opt/poetry, separate from the app
-#  - the app venv is created in-project at /app/.venv
-#  - keep the venv on PATH so `uvicorn`/`python` resolve without `poetry run`
-#  - never buffer stdout/stderr so container logs appear immediately
+# ---------------------------------------------------------------------------
+# GraalPy: the release tarball for the target architecture, checksum-verified.
+FROM debian:trixie-slim AS graalpy
+ARG GRAALPY_VERSION
+ARG GRAALPY_PYTHON
+ARG TARGETARCH
+RUN apt update && apt -y install --no-install-recommends ca-certificates curl \
+    && case "$TARGETARCH" in \
+         amd64) arch=amd64; sha=9c9d68730d4e6de5f5e96acddab6f0625b6534026a128ee72a1d5cfe59621520 ;; \
+         arm64) arch=aarch64; sha=82e8f3c8ecfe5d15e47bda0673429418419629afff2d6b49a6a57bd063dbc2d5 ;; \
+         *) echo "unsupported arch: $TARGETARCH" >&2; exit 1 ;; \
+       esac \
+    && tarball="graalpy${GRAALPY_PYTHON}-community-${GRAALPY_VERSION}-linux-${arch}.tar.gz" \
+    && curl -fsSLo /tmp/graalpy.tar.gz \
+       "https://github.com/oracle/graalpython/releases/download/graal-${GRAALPY_VERSION}/${tarball}" \
+    && echo "${sha}  /tmp/graalpy.tar.gz" | sha256sum -c - \
+    && mkdir /opt/graalpy \
+    && tar -xzf /tmp/graalpy.tar.gz -C /opt/graalpy --strip-components=1 \
+    && rm /tmp/graalpy.tar.gz
+
+# ---------------------------------------------------------------------------
+# Builder: compile the locked dependencies into /app/.venv with GraalPy.
+FROM debian:trixie-slim AS builder
+
+# Poetry runs on Debian's CPython in its own venv under /opt/poetry, so its
+# own dependencies (cryptography etc.) never need building for GraalPy. It
+# then installs the app's dependencies into an in-project GraalPy venv.
 ENV POETRY_HOME=/opt/poetry \
     POETRY_VIRTUALENVS_IN_PROJECT=1 \
     POETRY_NO_INTERACTION=1 \
-    POETRY_CACHE_DIR=/root/.cache/pypoetry \
-    PATH="/app/.venv/bin:$PATH" \
-    PYTHONUNBUFFERED=1
+    POETRY_CACHE_DIR=/root/.cache/pypoetry
+
+# Toolchain for the native dependencies: C compiler and autotools (uvloop's
+# bundled libuv, httptools, pyyaml, websockets), JPEG/zlib headers (Pillow),
+# and Rust (watchfiles).
+RUN apt update && apt -y install --no-install-recommends \
+    build-essential pkg-config autoconf automake libtool \
+    libjpeg-dev zlib1g-dev cargo rustc \
+    python3 python3-venv ca-certificates
+
+COPY --from=graalpy /opt/graalpy /opt/graalpy
+
+# Pinned to the version the lockfile was generated with.
+RUN python3 -m venv "$POETRY_HOME" \
+    && "$POETRY_HOME/bin/pip" install --no-cache-dir poetry==2.4.1
 
 WORKDIR /app
 
-RUN apt update && apt -y install gifsicle ffmpeg && apt -y dist-upgrade
-
-# Install Poetry into an isolated venv so its own dependencies never mix with
-# the app's. Pinned to the version the lockfile was generated with.
-RUN python -m venv "$POETRY_HOME" \
-    && "$POETRY_HOME/bin/pip" install --no-cache-dir poetry==2.4.1
-
-# Install dependencies from the lockfile before copying the source so this
-# layer is cached and only rebuilt when the lockfile changes. Poetry refuses
-# to install from a lockfile that is out of date with pyproject.toml, so a
-# stale lock fails the build rather than silently re-resolving. --compile
-# precompiles bytecode for faster startup. The project itself is never
-# installed (package-mode = false), so no second install step is needed.
+# Poetry refuses to install from a lockfile that is out of date with
+# pyproject.toml, so a stale lock fails the build rather than silently
+# re-resolving. --compile precompiles bytecode for faster startup. The
+# project itself is never installed (package-mode = false).
 RUN --mount=type=cache,target=/root/.cache/pypoetry \
     --mount=type=bind,source=poetry.lock,target=poetry.lock \
     --mount=type=bind,source=pyproject.toml,target=pyproject.toml \
-    "$POETRY_HOME/bin/poetry" install --only main --compile
+    "$POETRY_HOME/bin/poetry" env use /opt/graalpy/bin/graalpy \
+    && "$POETRY_HOME/bin/poetry" install --only main --compile
+
+# ---------------------------------------------------------------------------
+# Runtime.
+FROM debian:trixie-slim
+
+# Keep the venv on PATH so `uvicorn`/`python` resolve to GraalPy, and never
+# buffer stdout/stderr so container logs appear immediately.
+ENV PATH="/app/.venv/bin:$PATH" \
+    PYTHONUNBUFFERED=1
+
+# libjpeg is Pillow's runtime dependency (zlib is already in the base image).
+RUN apt update && apt -y install --no-install-recommends \
+    gifsicle ffmpeg libjpeg62-turbo ca-certificates \
+    && apt -y dist-upgrade \
+    && rm -rf /var/lib/apt/lists/*
+
+# The venv's interpreter points at /opt/graalpy, so it keeps the same path.
+COPY --from=graalpy /opt/graalpy /opt/graalpy
+COPY --from=builder /app/.venv /app/.venv
+
+WORKDIR /app
 
 # Copy the application source.
 COPY . /app
