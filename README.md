@@ -100,7 +100,8 @@ request body size (nginx: `client_max_body_size 50m`). Static assets are
 collected into the image at build time. Don't configure the proxy to serve the
 `/data/media` directory directly: uploads keep their original filename, and a
 proxy picking `Content-Type` from the file extension is an XSS vector — let
-the app serve GIFs via `/gif/<id>.gif`, which forces `image/gif`.
+the app serve files via `/gif/<id>.<ext>`, which only ever serves the GIFs
+and re-encoded JPEG/PNG images it validated, with the matching content type.
 
 ## Deploying to production with Docker
 
@@ -143,7 +144,6 @@ services:
     volumes:
       - ./nginx.conf:/etc/nginx/conf.d/default.conf:ro
       - static:/srv/static:ro # same volume the app populates
-      - data:/srv/data:ro # to serve /media/ straight from disk
       - /etc/letsencrypt:/etc/letsencrypt:ro
     depends_on:
       - app
@@ -193,13 +193,10 @@ server {
         access_log off;
     }
 
-    # Uploaded GIFs on disk (the app also serves these via /gif/<id>/).
-    location /media/ {
-        alias /srv/data/media/;
-        expires 1y;
-        add_header Cache-Control "public, immutable";
-        access_log off;
-    }
+    # No /media/ block: uploads are served only by the app, at
+    # /gif/<id>.<ext>, which sends the validated file with the right
+    # Content-Type and long-lived cache headers. Serving the media directory
+    # directly would let nginx pick the Content-Type from a filename.
 
     location / {
         proxy_pass http://app:8000;

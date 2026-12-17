@@ -1,11 +1,13 @@
 import hashlib
 import secrets
 from datetime import timedelta
+from pathlib import PurePosixPath
 
 from nanoid import generate
 
 from django.conf import settings
 from django.db import models
+from django.urls import reverse
 from django.utils import timezone
 
 NANOID_LENGTH = 12
@@ -49,6 +51,31 @@ class Gif(models.Model):
 
     def __str__(self):
         return self.title
+
+    @staticmethod
+    def _ext(name):
+        return PurePosixPath(name).suffix.lower().lstrip(".") or "gif"
+
+    @property
+    def file_ext(self):
+        """The stored file's extension without the dot: ``gif``, or ``jpg`` /
+        ``png`` for re-encoded still images."""
+        return self._ext(self.file.name)
+
+    @property
+    def thumbnail_ext(self):
+        """The thumbnail's extension; thumbnails share their source's format,
+        so without one this is the file's."""
+        if self.thumbnail and self.thumbnail.name:
+            return self._ext(self.thumbnail.name)
+        return self.file_ext
+
+    def get_file_url(self):
+        """Canonical public URL of the file, ending in its real extension."""
+        return reverse("gallery:serve_gif", args=[self.id, self.file_ext])
+
+    def get_thumbnail_url(self):
+        return reverse("gallery:serve_thumbnail", args=[self.id, self.thumbnail_ext])
 
 
 class APIToken(models.Model):

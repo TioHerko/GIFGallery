@@ -15,7 +15,12 @@ from django.views.decorators.http import require_POST
 from django.db.models import F
 from django.db.models.functions import Lower
 import aiofiles
-from django.http import Http404, JsonResponse, StreamingHttpResponse
+from django.http import (
+    Http404,
+    HttpResponsePermanentRedirect,
+    JsonResponse,
+    StreamingHttpResponse,
+)
 from django.shortcuts import aget_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils.http import content_disposition_header
@@ -300,8 +305,10 @@ async def gallery_view(request):
     )
 
 
-async def serve_gif(request, gif_id):
+async def serve_gif(request, gif_id, ext):
     gif = await aget_object_or_404(Gif, id=gif_id)
+    if ext != gif.file_ext:
+        return HttpResponsePermanentRedirect(gif.get_file_url())
 
     async def stream_file():
         try:
@@ -325,10 +332,13 @@ async def serve_gif(request, gif_id):
     return response
 
 
-async def serve_thumbnail(request, gif_id):
+async def serve_thumbnail(request, gif_id, ext):
     gif = await aget_object_or_404(Gif, id=gif_id)
+    if ext != gif.thumbnail_ext:
+        return HttpResponsePermanentRedirect(gif.get_thumbnail_url())
     if not gif.thumbnail or not gif.thumbnail.name:
-        return redirect("gallery:serve_gif", gif_id=gif.id)
+        # Not permanent: the startup backfill may generate one later.
+        return redirect(gif.get_file_url())
 
     path = gif.thumbnail.path
 
@@ -349,9 +359,7 @@ async def serve_thumbnail(request, gif_id):
 
 async def embed_gif(request, gif_id):
     gif = await aget_object_or_404(Gif, id=gif_id)
-    gif_url = request.build_absolute_uri(
-        reverse("gallery:serve_gif", args=[gif.id])
-    )
+    gif_url = request.build_absolute_uri(gif.get_file_url())
     embed_url = request.build_absolute_uri(
         reverse("gallery:embed_gif", args=[gif.id])
     )
@@ -570,12 +578,8 @@ async def api_list_gifs(request):
         results.append({
             "id": gif.id,
             "title": gif.title,
-            "url": request.build_absolute_uri(
-                reverse("gallery:serve_gif", args=[gif.id])
-            ),
-            "thumbnail_url": request.build_absolute_uri(
-                reverse("gallery:serve_thumbnail", args=[gif.id])
-            ),
+            "url": request.build_absolute_uri(gif.get_file_url()),
+            "thumbnail_url": request.build_absolute_uri(gif.get_thumbnail_url()),
             "embed_url": request.build_absolute_uri(
                 reverse("gallery:embed_gif", args=[gif.id])
             ),

@@ -60,9 +60,10 @@ server {
     # Deliberately NOT served directly by nginx. Uploads keep their original
     # filename, and nginx would pick the Content-Type from the extension —
     # serving user uploads that way turns a stray non-GIF file into stored
-    # XSS on this origin. The app serves GIFs through /gif/<id>.gif with a
-    # forced image/gif content type and nosniff instead; nothing links to
-    # /media/ URLs.
+    # XSS on this origin. The app serves files through /gif/<id>.<ext>
+    # instead, only ever the GIFs and re-encoded JPEG/PNG images it validated,
+    # with the matching content type and nosniff; nothing links to /media/
+    # URLs.
 
     # --- Login and first-run setup (rate-limited) ---
     location = /login/ {

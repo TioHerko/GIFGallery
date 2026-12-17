@@ -1,4 +1,4 @@
-from django.urls import path
+from django.urls import path, re_path
 
 from . import views
 
@@ -7,8 +7,19 @@ app_name = "gallery"
 urlpatterns = [
     path("", views.gallery_view, name="gallery"),
     path("gif/<str:gif_id>/", views.embed_gif, name="embed_gif"),
-    path("gif/<str:gif_id>.gif", views.serve_gif, name="serve_gif"),
-    path("thumb/<str:gif_id>.gif", views.serve_thumbnail, name="serve_thumbnail"),
+    # Files are served under their real extension (.gif, .jpg, .png); any
+    # other extension, e.g. a .gif link to a photo from before image URLs
+    # carried their type, redirects to the canonical URL.
+    re_path(
+        r"^gif/(?P<gif_id>[^/.]+)\.(?P<ext>[A-Za-z0-9]+)$",
+        views.serve_gif,
+        name="serve_gif",
+    ),
+    re_path(
+        r"^thumb/(?P<gif_id>[^/.]+)\.(?P<ext>[A-Za-z0-9]+)$",
+        views.serve_thumbnail,
+        name="serve_thumbnail",
+    ),
     path("gif/<str:gif_id>/tags/", views.tag_gif_view, name="tag_gif"),
     path("gif/<str:gif_id>/rename/", views.rename_gif_view, name="rename_gif"),
     path("gif/<str:gif_id>/copy/", views.copy_gif_view, name="copy_gif"),

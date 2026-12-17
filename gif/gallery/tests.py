@@ -277,7 +277,7 @@ class ImageUploadTests(TestCase):
 
     def test_served_image_has_matching_content_type(self):
         gif = self.upload("photo.jpg", _image_bytes("JPEG"))
-        response = self.client.get(f"/gif/{gif.id}.gif")
+        response = self.client.get(f"/gif/{gif.id}.jpg")
 
         async def drain():
             return b"".join([chunk async for chunk in response.streaming_content])
@@ -397,13 +397,59 @@ class ImageUploadTests(TestCase):
         with Image.open(gif.thumbnail.path) as im:
             self.assertEqual(im.format, "JPEG")
             self.assertEqual(im.size, (320, 160))
-        response = self.client.get(f"/thumb/{gif.id}.gif")
+        response = self.client.get(f"/thumb/{gif.id}.jpg")
 
         async def drain():
             return b"".join([chunk async for chunk in response.streaming_content])
 
         async_to_sync(drain)()
         self.assertEqual(response["Content-Type"], "image/jpeg")
+
+    def test_urls_carry_the_stored_type(self):
+        response = self.client.post(
+            "/upload/",
+            {"files": [
+                SimpleUploadedFile("photo.jpg", _image_bytes("JPEG", size=(800, 400))),
+                SimpleUploadedFile("cutout.png", _png_bytes_with_alpha(size=(800, 400))),
+            ]},
+            headers={"x-requested-with": "XMLHttpRequest"},
+        )
+        self.assertEqual(response.status_code, 200)
+        jpeg = Gif.objects.get(title="photo")
+        png = Gif.objects.get(title="cutout")
+        cases = ((jpeg, "jpg"), (png, "png"))
+        for gif, ext in cases:
+            with self.subTest(ext=ext):
+                self.assertEqual(gif.get_file_url(), f"/gif/{gif.id}.{ext}")
+                self.assertEqual(gif.get_thumbnail_url(), f"/thumb/{gif.id}.{ext}")
+        api = {g["id"]: g for g in self.client.get("/api/gifs/").json()["gifs"]}
+        for gif, ext in cases:
+            with self.subTest(api=ext):
+                self.assertTrue(api[gif.id]["url"].endswith(f"/gif/{gif.id}.{ext}"))
+                self.assertTrue(
+                    api[gif.id]["thumbnail_url"].endswith(f"/thumb/{gif.id}.{ext}")
+                )
+        page = self.client.get("/").content.decode()
+        self.assertIn(f"/gif/{png.id}.png", page)
+        self.assertIn(f'src="/thumb/{png.id}.png"', page)
+        embed = self.client.get(f"/gif/{png.id}/").content.decode()
+        self.assertIn(f"/gif/{png.id}.png", embed)
+
+    def test_other_extensions_redirect_to_the_canonical_url(self):
+        # Links shared before URLs carried the type end in .gif; they must
+        # keep working.
+        gif = self.upload("wide.jpg", _image_bytes("JPEG", size=(800, 400)))
+        for wrong in ("gif", "png", "JPG"):
+            with self.subTest(ext=wrong):
+                response = self.client.get(f"/gif/{gif.id}.{wrong}")
+                self.assertEqual(response.status_code, 301)
+                self.assertEqual(response["Location"], f"/gif/{gif.id}.jpg")
+                response = self.client.get(f"/thumb/{gif.id}.{wrong}")
+                self.assertEqual(response.status_code, 301)
+                self.assertEqual(response["Location"], f"/thumb/{gif.id}.jpg")
+
+    def test_unknown_id_is_404_not_redirect(self):
+        self.assertEqual(self.client.get("/gif/nope12345678.jpg").status_code, 404)
 
     def test_transparent_png_thumbnail_keeps_alpha(self):
         gif = self.upload("wide-alpha.png", _png_bytes_with_alpha(size=(800, 400)))
