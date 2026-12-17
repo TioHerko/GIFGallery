@@ -16,11 +16,11 @@ struct UploadSheet: View {
     @State private var isDropTargeted = false
 
     /// What the gallery and this sheet accept as drops.
-    static let dropTypes: [UTType] = [.gif, .movie, .fileURL, .url]
+    static let dropTypes: [UTType] = [.gif, .image, .movie, .fileURL, .url]
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Text("Upload GIFs")
+            Text("Upload")
                 .font(.headline)
 
             HStack {

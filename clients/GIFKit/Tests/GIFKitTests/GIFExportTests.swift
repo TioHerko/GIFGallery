@@ -62,6 +62,20 @@ private func makeGIF(id: String, title: String) -> GIFItem {
         #expect(try Data(contentsOf: url) == data)
     }
 
+    @Test func stillImagesAreNamedForTheirFormat() throws {
+        let jpeg = Data([0xFF, 0xD8, 0xFF, 0xE0]) + Data("jfif".utf8)
+        let png = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A])
+        for (data, name) in [(jpeg, "Photo.jpg"), (png, "Photo.png")] {
+            let url = try GIFExport.write(data, for: makeGIF(id: "export-test-3", title: "Photo"))
+            defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+            #expect(url.lastPathComponent == name)
+        }
+    }
+
+    @Test func aTrailingMatchingExtensionIsNotDoubled() {
+        #expect(GIFExport.fileName(title: "sunset.JPG", id: "abc", ext: "jpg") == "sunset.jpg")
+    }
+
     @Test func aRenameReplacesTheOldFile() throws {
         let first = try GIFExport.write(Data("one".utf8), for: makeGIF(id: "export-test-2", title: "Old"))
         let second = try GIFExport.write(Data("two".utf8), for: makeGIF(id: "export-test-2", title: "New"))

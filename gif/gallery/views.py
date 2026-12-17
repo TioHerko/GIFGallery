@@ -24,6 +24,15 @@ from django.utils.text import slugify
 from django.core.files.base import ContentFile
 
 from .auth import auth_required
+from .images import (
+    IMAGE_EXTENSIONS,
+    ImageConversionError,
+    content_type_for,
+    convert_upload_to_image,
+    file_extension_for,
+    looks_like_heif,
+    looks_like_image,
+)
 from .models import APIToken, Gif, Tag
 from .thumbnails import (
     generate_thumbnail_bytes,
@@ -65,9 +74,10 @@ SESSION_SORT_KEY = "gallery_sort"
 def _classify_upload(f):
     """Classify an uploaded file.
 
-    Returns ``(kind, error)`` where ``kind`` is ``"gif"`` or ``"video"`` and
-    ``error`` is ``None``, or ``(None, message)`` if the file is neither an
-    acceptable GIF nor a supported video container.
+    Returns ``(kind, error)`` where ``kind`` is ``"gif"``, ``"image"`` or
+    ``"video"`` and ``error`` is ``None``, or ``(None, message)`` if the file
+    is none of an acceptable GIF, a supported static image, or a supported
+    video container.
     """
     if f.size > settings.GIF_MAX_UPLOAD_BYTES:
         max_mb = settings.GIF_MAX_UPLOAD_BYTES // (1024 * 1024)
@@ -79,9 +89,17 @@ def _classify_upload(f):
         if limit_error:
             return None, f"{f.name}: {limit_error}"
         return "gif", None
+    # HEIF shares its ftyp box with video containers, so it has to be
+    # sniffed before the video check.
+    if looks_like_heif(header):
+        return "image", None
+    if looks_like_image(header):
+        return "image", None
     if looks_like_video(header):
         return "video", None
-    return None, f"{f.name}: not a GIF or supported video (mp4, mov, mkv)"
+    return None, (
+        f"{f.name}: not a GIF, image, or supported video (mp4, mov, mkv)"
+    )
 
 
 class FirstRunLoginView(LoginView):
@@ -291,15 +309,18 @@ async def serve_gif(request, gif_id):
                 while chunk := await f.read(8192):
                     yield chunk
         except FileNotFoundError:
-            raise Http404("GIF file not found")
+            raise Http404("File not found")
 
-    response = StreamingHttpResponse(stream_file(), content_type="image/gif")
+    response = StreamingHttpResponse(
+        stream_file(), content_type=content_type_for(gif.file.name)
+    )
     response["Cache-Control"] = "public, max-age=31536000, immutable"
     # content_disposition_header handles quoting and non-latin-1 titles
     # (RFC 5987) — raw interpolation breaks the header on quotes and 500s
     # on e.g. emoji.
     response["Content-Disposition"] = content_disposition_header(
-        as_attachment=False, filename=f"{gif.title}.gif"
+        as_attachment=False,
+        filename=f"{gif.title}{file_extension_for(gif.file.name)}",
     )
     return response
 
@@ -319,7 +340,9 @@ async def serve_thumbnail(request, gif_id):
         except FileNotFoundError:
             raise Http404("Thumbnail file not found")
 
-    response = StreamingHttpResponse(stream_file(), content_type="image/gif")
+    response = StreamingHttpResponse(
+        stream_file(), content_type=content_type_for(gif.thumbnail.name)
+    )
     response["Cache-Control"] = "public, max-age=31536000, immutable"
     return response
 
@@ -335,7 +358,12 @@ async def embed_gif(request, gif_id):
     return render(
         request,
         "gallery/embed.html",
-        {"gif": gif, "gif_url": gif_url, "embed_url": embed_url},
+        {
+            "gif": gif,
+            "gif_url": gif_url,
+            "embed_url": embed_url,
+            "content_type": content_type_for(gif.file.name),
+        },
     )
 
 
@@ -399,12 +427,14 @@ async def upload_view(request):
         tag_names = request.POST.get("tags", "")
         title_prefix = request.POST.get("title_prefix", "").strip()
 
-        # Classify (and, for videos, transcode) every file before creating any
-        # Gif, so the batch stays all-or-nothing. Uploads are stored under
-        # their original extension, so accepting arbitrary content (e.g.
-        # HTML/SVG) would plant scriptable files on this origin; videos are
-        # never stored — only the GIF ffmpeg produces from them is.
-        prepared = []  # (title, source_file) where source_file is a GIF
+        # Classify (and, for videos and images, transcode/re-encode) every
+        # file before creating any Gif, so the batch stays all-or-nothing.
+        # GIFs are stored under their original extension, so accepting
+        # arbitrary content (e.g. HTML/SVG) would plant scriptable files on
+        # this origin; videos are never stored — only the GIF ffmpeg produces
+        # from them is; images are never stored as received — only the
+        # re-encoded JPEG/PNG Pillow produces from them is.
+        prepared = []  # (title, source_file, auto_tags)
         errors = []
         for f in files:
             kind, error = _classify_upload(f)
@@ -424,9 +454,26 @@ async def upload_view(request):
                 except VideoConversionError as exc:
                     errors.append(f"{f.name}: {exc}")
                     continue
-                prepared.append((title, ContentFile(gif_bytes, name=f"{title}.gif")))
+                prepared.append(
+                    (title, ContentFile(gif_bytes, name=f"{title}.gif"), ())
+                )
+            elif kind == "image":
+                try:
+                    image_bytes, ext = await sync_to_async(
+                        convert_upload_to_image, thread_sensitive=False
+                    )(f)
+                except ImageConversionError as exc:
+                    errors.append(f"{f.name}: {exc}")
+                    continue
+                prepared.append(
+                    (
+                        title,
+                        ContentFile(image_bytes, name=f"{title}{ext}"),
+                        ("image",),
+                    )
+                )
             else:
-                prepared.append((title, f))
+                prepared.append((title, f, ()))
 
         if errors:
             return JsonResponse({"errors": errors}, status=400)
@@ -439,11 +486,17 @@ async def upload_view(request):
                 tags.append(tag)
 
         created = []
-        for title, source in prepared:
+        for title, source, auto_tags in prepared:
             gif = await Gif.objects.acreate(
                 title=title, file=source, owner=request.user
             )
-            await gif.tags.aset(tags)
+            gif_tags = list(tags)
+            for name in auto_tags:
+                tag = await _get_or_create_tag(name)
+                if tag is not None and tag not in gif_tags:
+                    gif_tags.append(tag)
+            await gif.tags.aset(gif_tags)
+            # A no-op for images: gifsicle only understands GIFs.
             await sync_to_async(optimize_in_place, thread_sensitive=False)(
                 gif.file.path
             )
@@ -472,7 +525,11 @@ async def upload_view(request):
     return render(
         request,
         "gallery/upload.html",
-        {"tags": tags, "max_video_seconds": settings.VIDEO_MAX_DURATION_SECONDS},
+        {
+            "tags": tags,
+            "max_video_seconds": settings.VIDEO_MAX_DURATION_SECONDS,
+            "max_image_dimension": settings.IMAGE_MAX_DIMENSION,
+        },
     )
 
 
@@ -487,6 +544,8 @@ async def api_config(request):
         "gif_max_pixels": settings.GIF_MAX_PIXELS,
         "gif_max_frames": settings.GIF_MAX_FRAMES,
         "video_extensions": [ext.lstrip(".") for ext in VIDEO_EXTENSIONS],
+        "image_max_dimension": settings.IMAGE_MAX_DIMENSION,
+        "image_extensions": [ext.lstrip(".") for ext in IMAGE_EXTENSIONS],
     })
 
 

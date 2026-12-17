@@ -13,6 +13,13 @@
 
 ARG GRAALPY_VERSION=25.6.5
 ARG GRAALPY_PYTHON=3.13
+# pillow-heif (HEIC/HEIF uploads) needs libheif >= 1.23.7; Debian trixie
+# ships 1.19, so the builder compiles libheif and its HEVC decoder from these
+# checksum-verified release tarballs.
+ARG LIBDE265_VERSION=1.1.3
+ARG LIBDE265_SHA256=554228bd17788c99a7e63b37ab5634722190e6e2bf60c1dcb01cef328e133905
+ARG LIBHEIF_VERSION=1.23.7
+ARG LIBHEIF_SHA256=f7483e818503ea6224c8863e4a56ac02c7089021a98472c811c12aa19faf2475
 
 # ---------------------------------------------------------------------------
 # GraalPy: the release tarball for the target architecture, checksum-verified.
@@ -47,12 +54,46 @@ ENV POETRY_HOME=/opt/poetry \
     POETRY_NO_INTERACTION=1
 
 # Toolchain for the native dependencies: C compiler and autotools (uvloop's
-# bundled libuv, httptools, pyyaml, websockets), JPEG/zlib headers (Pillow),
-# and Rust (watchfiles).
+# bundled libuv, httptools, pyyaml, websockets), JPEG/zlib/LittleCMS/WebP
+# headers (Pillow: ImageCms converts uploads to sRGB, WebP uploads need
+# libwebp), Rust (watchfiles), and cmake + curl (libheif/libde265 for
+# pillow-heif).
 RUN apt update && apt -y install --no-install-recommends \
-    build-essential pkg-config autoconf automake libtool \
-    libjpeg-dev zlib1g-dev cargo rustc \
+    build-essential pkg-config autoconf automake libtool cmake curl \
+    libjpeg-dev zlib1g-dev liblcms2-dev libwebp-dev cargo rustc \
     python3 python3-venv ca-certificates
+
+# libheif with libde265 compiled in, decode-only: every encoder and plugin
+# loading are off, since uploads are only ever decoded. Installed under
+# /usr/local, where pillow-heif's build finds it through pkg-config; the
+# runtime stage copies just the two shared libraries.
+ARG LIBDE265_VERSION
+ARG LIBDE265_SHA256
+ARG LIBHEIF_VERSION
+ARG LIBHEIF_SHA256
+RUN mkdir -p /tmp/heif && cd /tmp/heif \
+    && curl -fsSLo libde265.tar.gz \
+       "https://github.com/strukturag/libde265/releases/download/v${LIBDE265_VERSION}/libde265-${LIBDE265_VERSION}.tar.gz" \
+    && curl -fsSLo libheif.tar.gz \
+       "https://github.com/strukturag/libheif/releases/download/v${LIBHEIF_VERSION}/libheif-${LIBHEIF_VERSION}.tar.gz" \
+    && printf '%s  libde265.tar.gz\n%s  libheif.tar.gz\n' \
+       "$LIBDE265_SHA256" "$LIBHEIF_SHA256" | sha256sum -c - \
+    && tar -xzf libde265.tar.gz && tar -xzf libheif.tar.gz \
+    && cmake -S "libde265-${LIBDE265_VERSION}" -B build-de265 \
+       -DCMAKE_BUILD_TYPE=Release -DENABLE_SDL=OFF -DENABLE_ENCODER=OFF \
+    && cmake --build build-de265 -j"$(nproc)" && cmake --install build-de265 \
+    && cmake -S "libheif-${LIBHEIF_VERSION}" -B build-heif \
+       -DCMAKE_BUILD_TYPE=Release \
+       -DENABLE_PLUGIN_LOADING=OFF \
+       -DWITH_LIBDE265=ON -DWITH_LIBDE265_PLUGIN=OFF \
+       -DWITH_X265=OFF -DWITH_X264=OFF -DWITH_OpenH264_DECODER=OFF \
+       -DWITH_AOM_DECODER=OFF -DWITH_AOM_ENCODER=OFF -DWITH_DAV1D=OFF \
+       -DWITH_RAV1E=OFF -DWITH_SvtEnc=OFF -DWITH_LIBSHARPYUV=OFF \
+       -DWITH_EXAMPLES=OFF -DWITH_GDK_PIXBUF=OFF \
+       -DBUILD_TESTING=OFF -DBUILD_DOCUMENTATION=OFF \
+    && cmake --build build-heif -j"$(nproc)" && cmake --install build-heif \
+    && ldconfig \
+    && rm -rf /tmp/heif
 
 COPY --from=graalpy /opt/graalpy /opt/graalpy
 
@@ -87,19 +128,28 @@ FROM debian:trixie-slim
 ENV PATH="/app/.venv/bin:$PATH" \
     PYTHONUNBUFFERED=1
 
-# libjpeg is Pillow's runtime dependency (zlib is already in the base image).
+# Pillow's runtime libraries: libjpeg, LittleCMS and libwebp (zlib is
+# already in the base image).
 RUN apt update && apt -y install --no-install-recommends \
-    gifsicle ffmpeg libjpeg62-turbo ca-certificates \
+    gifsicle ffmpeg libjpeg62-turbo liblcms2-2 \
+    libwebp7 libwebpmux3 libwebpdemux2 libsharpyuv0 ca-certificates \
     && apt -y dist-upgrade \
     && rm -rf /var/lib/apt/lists/*
 
 # The venv's interpreter points at /opt/graalpy, so it keeps the same path.
 COPY --from=graalpy /opt/graalpy /opt/graalpy
 COPY --from=builder /app/.venv /app/.venv
+# The source-built libheif (with libde265) that pillow-heif links against.
+COPY --from=builder /usr/local/lib/libheif.so* /usr/local/lib/libde265.so* /usr/local/lib/
+RUN ldconfig
 
 # Fail the build, not the container start, if a native extension can't load
-# (Pillow's _imaging is the one Django needs at startup).
-RUN python -c "from PIL import _imaging; import httptools, watchfiles, websockets"
+# (Pillow's _imaging and _imagingcms are needed at startup), if Pillow was
+# built without a codec uploads rely on, or if pillow-heif came out without
+# an HEVC decoder (HEIC uploads would then all fail).
+RUN python -c "from PIL import _imaging, _imagingcms; import httptools, watchfiles, websockets" \
+    && python -c "from PIL import features; missing = [f for f in ('jpg', 'zlib', 'littlecms2', 'webp') if not features.check(f)]; assert not missing, missing" \
+    && python -c "import pillow_heif; assert pillow_heif.libheif_info()['decoders'], pillow_heif.libheif_info()"
 
 WORKDIR /app
 

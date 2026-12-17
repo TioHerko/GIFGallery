@@ -5,6 +5,7 @@ import UIKit
 #endif
 import Foundation
 import Observation
+import UniformTypeIdentifiers
 
 @MainActor
 @Observable
@@ -198,7 +199,8 @@ public final class GalleryViewModel {
     }
     #endif
 
-    /// Downloads the full-size GIF to a temporary `.gif` file. Messages needs
+    /// Downloads the full-size GIF to a temporary `.gif` file (`.jpg`/`.png`
+    /// for still images). Messages needs
     /// the file, not the URL: a URL becomes a link card, a file arrives as
     /// the animated GIF itself.
     public func exportGIFFile(_ gif: GIFItem) async throws -> URL {
@@ -210,8 +212,9 @@ public final class GalleryViewModel {
 
     /// Puts the GIF itself on the pasteboard, so pasting into Messages (or
     /// Mail, Notes…) attaches the animation instead of a link. macOS copies
-    /// the file, which is how Finder copies one; iOS copies the GIF bytes
-    /// under the GIF type, which is what Messages pastes from.
+    /// the file, which is how Finder copies one; iOS copies the bytes under
+    /// their own type (GIF, or JPEG/PNG for still images), which is what
+    /// Messages pastes from.
     public func copyGIF(_ gif: GIFItem) async -> Bool {
         do {
             #if canImport(AppKit)
@@ -222,7 +225,8 @@ public final class GalleryViewModel {
             guard let data = await loadFullGIFData(for: gif) else {
                 throw GIFExport.ExportError.downloadFailed
             }
-            UIPasteboard.general.setData(data, forPasteboardType: "com.compuserve.gif")
+            let type = UploadMedia.describe(data).flatMap { UTType(mimeType: $0.contentType) } ?? .gif
+            UIPasteboard.general.setData(data, forPasteboardType: type.identifier)
             #endif
             trackShare(gif)
             return true

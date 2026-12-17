@@ -204,7 +204,7 @@ struct GalleryView: View {
         Task {
             let (payloads, firstError) = await UploadSheet.load(providers, viewModel: viewModel)
             if payloads.isEmpty {
-                flash(firstError ?? "Nothing dropped was a GIF or supported video.")
+                flash(firstError ?? "Nothing dropped was a GIF, image, or supported video.")
                 return
             }
             stagedPayloads.append(contentsOf: payloads)
