@@ -11,6 +11,12 @@ public struct GIFGridItem: View {
     public let onCopyEmbed: () -> Void
     public let onCopyRaw: () -> Void
     public let onSendToDiscord: () -> Void
+    /// Puts the GIF file itself on the pasteboard (pastes as an animated
+    /// attachment, not a link). Hidden from the menu when nil.
+    public let onCopyGIF: (() -> Void)?
+    /// macOS: opens the Messages compose panel with the GIF attached. Hidden
+    /// from the menu when nil (iOS reaches Messages through the share sheet).
+    public let onSendToMessages: (() -> Void)?
     public let onEditTags: () -> Void
     public let onRename: () -> Void
     public let onDelete: () -> Void
@@ -28,6 +34,8 @@ public struct GIFGridItem: View {
         onCopyEmbed: @escaping () -> Void,
         onCopyRaw: @escaping () -> Void,
         onSendToDiscord: @escaping () -> Void,
+        onCopyGIF: (() -> Void)? = nil,
+        onSendToMessages: (() -> Void)? = nil,
         onEditTags: @escaping () -> Void,
         onRename: @escaping () -> Void,
         onDelete: @escaping () -> Void
@@ -40,6 +48,8 @@ public struct GIFGridItem: View {
         self.onCopyEmbed = onCopyEmbed
         self.onCopyRaw = onCopyRaw
         self.onSendToDiscord = onSendToDiscord
+        self.onCopyGIF = onCopyGIF
+        self.onSendToMessages = onSendToMessages
         self.onEditTags = onEditTags
         self.onRename = onRename
         self.onDelete = onDelete
@@ -163,7 +173,14 @@ public struct GIFGridItem: View {
         .contextMenu {
             Button("Copy Direct URL") { onCopyRaw() }
             Button("Copy Embed URL") { onCopyEmbed() }
+            if let onCopyGIF {
+                Button("Copy GIF") { onCopyGIF() }
+            }
+            Divider()
             Button(sendLabel) { onSendToDiscord() }
+            if let onSendToMessages {
+                Button("Send to Messages…") { onSendToMessages() }
+            }
             Divider()
             Button("Edit Tags...") { onEditTags() }
             Button("Rename...") { onRename() }

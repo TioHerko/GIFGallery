@@ -59,6 +59,18 @@ struct GalleryView: View {
                                             }
                                         }
                                     },
+                                    // The URL pastes into Messages as a link
+                                    // card; the copied file pastes as the GIF.
+                                    onCopyGIF: {
+                                        Task {
+                                            if await viewModel.copyGIF(gif) {
+                                                flash("GIF copied")
+                                            }
+                                        }
+                                    },
+                                    onSendToMessages: {
+                                        Task { await viewModel.sendToMessages(gif) }
+                                    },
                                     onEditTags: { viewModel.editingTagsGIF = gif },
                                     onRename: { viewModel.renamingGIF = gif },
                                     onDelete: { viewModel.deletingGIF = gif }
@@ -71,7 +83,7 @@ struct GalleryView: View {
                         .padding()
                     }
                 }
-                .onDrop(of: [.gif, .image, .movie, .fileURL, .url], isTargeted: nil) { providers in
+                .onDrop(of: UploadSheet.dropTypes, isTargeted: nil) { providers in
                     handleDrop(providers)
                     return true
                 }
@@ -190,23 +202,7 @@ struct GalleryView: View {
     /// GIFs — and opens the upload sheet so they can be tagged.
     private func handleDrop(_ providers: [NSItemProvider]) {
         Task {
-            var payloads: [SharePayload] = []
-            var firstError: String?
-            let maxSeconds = await viewModel.videoMaxDurationSeconds()
-            for provider in providers {
-                do {
-                    let payload = try await GIFIngest.load(from: provider)
-                    if let maxSeconds,
-                       let reason = await UploadMedia.overLengthReason(
-                           data: payload.data, name: payload.filename, maxSeconds: maxSeconds) {
-                        if firstError == nil { firstError = reason }
-                        continue
-                    }
-                    payloads.append(payload)
-                } catch {
-                    if firstError == nil { firstError = error.localizedDescription }
-                }
-            }
+            let (payloads, firstError) = await UploadSheet.load(providers, viewModel: viewModel)
             if payloads.isEmpty {
                 flash(firstError ?? "Nothing dropped was a GIF, image, or supported video.")
                 return

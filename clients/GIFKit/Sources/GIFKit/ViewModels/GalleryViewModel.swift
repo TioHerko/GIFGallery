@@ -5,6 +5,7 @@ import UIKit
 #endif
 import Foundation
 import Observation
+import UniformTypeIdentifiers
 
 @MainActor
 @Observable
@@ -198,6 +199,55 @@ public final class GalleryViewModel {
     }
     #endif
 
+    /// Downloads the full-size GIF to a temporary `.gif` file (`.jpg`/`.png`
+    /// for still images). Messages needs
+    /// the file, not the URL: a URL becomes a link card, a file arrives as
+    /// the animated GIF itself.
+    public func exportGIFFile(_ gif: GIFItem) async throws -> URL {
+        guard let data = await loadFullGIFData(for: gif) else {
+            throw GIFExport.ExportError.downloadFailed
+        }
+        return try GIFExport.write(data, for: gif)
+    }
+
+    /// Puts the GIF itself on the pasteboard, so pasting into Messages (or
+    /// Mail, Notes…) attaches the animation instead of a link. macOS copies
+    /// the file, which is how Finder copies one; iOS copies the bytes under
+    /// their own type (GIF, or JPEG/PNG for still images), which is what
+    /// Messages pastes from.
+    public func copyGIF(_ gif: GIFItem) async -> Bool {
+        do {
+            #if canImport(AppKit)
+            let file = try await exportGIFFile(gif)
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.writeObjects([file as NSURL])
+            #elseif canImport(UIKit)
+            guard let data = await loadFullGIFData(for: gif) else {
+                throw GIFExport.ExportError.downloadFailed
+            }
+            let type = UploadMedia.describe(data).flatMap { UTType(mimeType: $0.contentType) } ?? .gif
+            UIPasteboard.general.setData(data, forPasteboardType: type.identifier)
+            #endif
+            trackShare(gif)
+            return true
+        } catch {
+            errorMessage = error.localizedDescription
+            return false
+        }
+    }
+
+    #if os(macOS)
+    /// Opens the Messages compose panel with the GIF attached.
+    public func sendToMessages(_ gif: GIFItem) async {
+        do {
+            let file = try await exportGIFFile(gif)
+            try MessagesShare.compose(file) { [weak self] in self?.trackShare(gif) }
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+    #endif
+
     /// Records a completed share (e.g. via the iOS share sheet) against the
     /// server's copy counter.
     public func trackShare(_ gif: GIFItem) {
@@ -241,20 +291,22 @@ public final class GalleryViewModel {
         }
     }
 
-    public func upload(files: [URL], tags: String, titlePrefix: String) async {
+    public func upload(files: [URL], tags: String, titlePrefix: String, details: [UploadItemDetails?] = []) async {
         guard let client else { return }
         do {
-            _ = try await client.upload(files: files, tags: tags, titlePrefix: titlePrefix)
+            _ = try await client.upload(files: files, tags: tags, titlePrefix: titlePrefix, details: details)
             await fetchGIFs()
         } catch {
             errorMessage = error.localizedDescription
         }
     }
 
-    public func upload(payloads: [SharePayload], tags: String, titlePrefix: String) async {
+    public func upload(
+        payloads: [SharePayload], tags: String, titlePrefix: String, details: [UploadItemDetails?] = []
+    ) async {
         guard let client else { return }
         do {
-            _ = try await client.upload(payloads: payloads, tags: tags, titlePrefix: titlePrefix)
+            _ = try await client.upload(payloads: payloads, tags: tags, titlePrefix: titlePrefix, details: details)
             await fetchGIFs()
         } catch {
             errorMessage = error.localizedDescription

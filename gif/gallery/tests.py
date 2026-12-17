@@ -222,11 +222,15 @@ class ImageUploadTests(TestCase):
 
     def test_heif_upload_accepted(self):
         try:
-            from pillow_heif import register_heif_opener
+            from pillow_heif import libheif_info, register_heif_opener
 
             register_heif_opener()
         except ImportError:
             self.skipTest("pillow-heif not installed")
+        # The fixture is encoded here; the Docker image's libheif is
+        # decode-only (HEVC encoders are off), so there it can't be made.
+        if not libheif_info()["encoders"].keys() - {"mask"}:
+            self.skipTest("libheif has no HEVC encoder")
         from io import BytesIO
 
         out = BytesIO()

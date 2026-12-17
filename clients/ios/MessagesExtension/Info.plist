@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <!-- Matches the app target: standard HTTPS only, answers export
+         compliance up front for TestFlight. -->
+    <key>ITSAppUsesNonExemptEncryption</key>
+    <false/>
+    <!-- Puts GIF Lobster in the Messages + menu (under More, until the user
+         drags it up). -->
+    <key>NSExtension</key>
+    <dict>
+        <key>NSExtensionPointIdentifier</key>
+        <string>com.apple.message-payload-provider</string>
+        <key>NSExtensionPrincipalClass</key>
+        <string>$(PRODUCT_MODULE_NAME).MessagesViewController</string>
+    </dict>
+</dict>
+</plist>

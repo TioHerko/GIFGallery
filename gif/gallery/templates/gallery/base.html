@@ -12,12 +12,15 @@
     {# republished package can't inject script into authenticated pages. #}
     {# To upgrade: bump the version AND recompute the integrity hash, e.g. #}
     {#   curl -s <url> | openssl dgst -sha384 -binary | openssl base64 -A #}
-    <link href="https://cdn.jsdelivr.net/npm/daisyui@5.7.42/daisyui.min.css"
+    {# Point at files the npm package actually ships (both are already #}
+    {# minified). jsDelivr generates *.min.* variants on the fly, and their #}
+    {# bytes (and so the hash) can change under a pinned version. #}
+    <link href="https://cdn.jsdelivr.net/npm/daisyui@5.8.1/daisyui.css"
           rel="stylesheet" type="text/css"
-          integrity="sha384-6qArrFcOm+q6beo/hQfL8NFPBOb/WaOhmNZJcapVf4wB7QYjshd1lxqL0a08dh9D"
+          integrity="sha384-eqHorTLT70/HHfUj5nW7Q1g6nmxTCW7XdVOoFDVUpTrxNPh01EESN+E2w7SSRQRp"
           crossorigin="anonymous" />
-    <script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4.3.3/dist/index.global.min.js"
-            integrity="sha384-aJ9rL4k6lF+91guGvUFVSkpIcge7Zd9EiI4TQDLoK9kFaFJgKHgjEXVvG/qA5COj"
+    <script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4.3.5/dist/index.global.js"
+            integrity="sha384-t+qLIxS5zM/KF99/doWY+dxTsavdvgayaZt8A9ntLsUjEkiXzYl5M3Ij8zVFPL9j"
             crossorigin="anonymous"></script>
 </head>
 <body class="min-h-screen bg-base-200">
