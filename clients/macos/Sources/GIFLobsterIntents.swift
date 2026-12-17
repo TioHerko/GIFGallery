@@ -113,21 +113,26 @@ struct RandomGIFIntent: AppIntent {
         // save/share/preview, not just the entity metadata.
         let data = try await client.fetchGIFData(from: url)
         let safeName = gif.title.replacingOccurrences(of: "/", with: "-")
-        let file = IntentFile(data: data, filename: "\(safeName).gif", type: .gif)
+        // Still images are served as JPEG/PNG from the same URL: label the
+        // file by its real bytes so Shortcuts previews and saves it right.
+        let described = UploadMedia.describe(data)
+        let ext = described?.ext ?? "gif"
+        let type = described.flatMap { UTType(mimeType: $0.contentType) } ?? .gif
+        let file = IntentFile(data: data, filename: "\(safeName).\(ext)", type: type)
         return .result(value: file)
     }
 }
 
 struct UploadGIFsIntent: AppIntent {
-    static let title: LocalizedStringResource = "Upload GIFs"
+    static let title: LocalizedStringResource = "Upload GIFs, Images, or Videos"
     static let description = IntentDescription(
-        "Uploads GIFs (and short videos, converted to GIFs) to the gallery with optional tags.",
+        "Uploads GIFs, still images, and short videos (converted to GIFs) to the gallery with optional tags.",
         categoryName: "Gallery"
     )
 
     // No supportedContentTypes: that initializer needs iOS 18, and the magic
     // bytes are validated below anyway.
-    @Parameter(title: "GIFs or Videos")
+    @Parameter(title: "GIFs, Images, or Videos")
     var files: [IntentFile]
 
     @Parameter(title: "Tags (comma-separated)")
@@ -150,11 +155,14 @@ struct UploadGIFsIntent: AppIntent {
         let maxSeconds = try? await client.fetchConfig().videoMaxDurationSeconds
         var payloads: [SharePayload] = []
         for file in files {
-            // Accept GIFs and the short videos the server transcodes; name the
-            // part by its real type so the upload behaves.
+            // Accept GIFs, still images, and the short videos the server
+            // transcodes; name the part by its real type so the upload
+            // behaves.
             guard let described = UploadMedia.describe(file.data) else { continue }
             let ext = (file.filename as NSString).pathExtension.lowercased()
-            let filename = (ext == "gif" || UploadMedia.videoExtensions.contains(ext))
+            let filename = (ext == "gif"
+                            || UploadMedia.videoExtensions.contains(ext)
+                            || UploadMedia.imageExtensions.contains(ext))
                 ? file.filename
                 : (file.filename as NSString).deletingPathExtension + "." + described.ext
             if let maxSeconds,
@@ -204,7 +212,7 @@ enum IntentError: Error, CustomLocalizedStringResourceConvertible {
         case .noMatches:
             "No GIFs matched."
         case .notAGIF:
-            "None of the files are GIFs or supported videos."
+            "None of the files are GIFs, images, or supported videos."
         case .tooLong:
             "A video is longer than the server's allowed limit."
         }

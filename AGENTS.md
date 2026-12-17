@@ -6,7 +6,7 @@ Multi-user Django app for hosting, tagging, and sharing GIFs.
 
 ```
 gif/                    # repo root
-  pyproject.toml        # Poetry-managed, deps: django, nanoid, uvicorn, aiofiles, pillow
+  pyproject.toml        # Poetry-managed, deps: django, nanoid, uvicorn, aiofiles, pillow, pillow-heif
   Dockerfile            # production container (uvicorn + SQLite on /data volume)
   nginx.conf.example    # production nginx template
   gif/                  # Django root (contains manage.py)
@@ -60,6 +60,7 @@ export DEVELOPMENT_TEAM=XXXXXXXXXX
 - **GIF serving** (`/gif/<id>/`): public (no auth), returns `Cache-Control: public, max-age=31536000, immutable`
 - **Production hardening is gated on `DJANGO_SECRET_KEY`**: setting it enables Secure cookies, HSTS, and `SECURE_PROXY_SSL_HEADER`; without it the app runs in dev mode with a public fallback key. The Docker container refuses to start without it.
 - **Uploads are validated**: GIF magic bytes + `GIF_MAX_UPLOAD_BYTES` size cap, enforced in `upload_view`
+- **Static image uploads** (heif/heic/png/jpg/webp): sniffed by magic bytes and re-encoded (`gallery/images.py`) — canvases over `IMAGE_MAX_PIXELS` (default 64M) refused from the header before decoding, EXIF orientation applied and other EXIF stripped, color converted to sRGB through the embedded ICC profile (Display P3, Adobe RGB, CMYK, …) and stored untagged, longest side capped at `IMAGE_MAX_DIMENSION` (default 1536, never upscaled), and stored as PNG when the alpha channel carries real data, otherwise as an 85% JPEG. Uploads are automatically tagged `image`. They are served from the same `/gif/<id>.gif` URL; the response's content type and filename extension follow the stored file. Their thumbnails (`/thumb/<id>.gif`) are JPEG/PNG in the same format, not GIFs. Animated images are rejected. HEIF decoding requires the `pillow-heif` package.
 - **Bearer-token requests never fall back to session auth** (they're CSRF-exempt, so session fallback would be a CSRF bypass — see `gallery/auth.py`)
 - **Async views must resolve `request.user`**: `request.user` is a `SimpleLazyObject` that triggers synchronous DB access when resolved. In async views, use `await request.auser()` or rely on `auth_required` (which sets `request.user = user` for both bearer and session auth). `gallery_view` uses `@login_required` (synchronous) so it manually resolves via `await request.auser()`.
 - **CDN assets are version-pinned with SRI hashes** in `base.html`; upgrading requires recomputing the integrity hash
@@ -125,8 +126,8 @@ The shared `GIFKit` package provides:
 - `GallerySort`: The six sort strategies, with raw values matching the server's `?sort=` keys. Sorting happens locally over the fetched list, so switching order needs no refetch. Named `GallerySort` because Foundation already has a `SortOrder`. `showsUsageCount` drives the count badge on `GIFGridItem`.
 - `KeychainStore`: Stores bearer token in the keychain (not UserDefaults). Supports app group sharing.
 - `SharedStore`: App group configuration (server URL, token). On macOS, derives the Team ID from the code signature at runtime.
-- `GIFIngest`: Validates GIF magic bytes on incoming share-sheet items before upload.
+- `GIFIngest`: Validates magic bytes on incoming share-sheet items before upload — GIFs, static images (heif/png/jpg/webp), and supported videos. `UploadMedia.describe` is the shared sniffer; it mirrors the server's classification and checks HEIF before video (both are ISO-BMFF `ftyp` files).
 
 `GIFKit` has a test target (`cd clients/GIFKit && swift test`), run in CI before the macOS build.
 
-The macOS app includes App Intents (Shortcuts): Find GIFs, Random GIF, Upload GIFs. The `GIFLobsterIntents.swift` file is duplicated between macOS and iOS (not shared via GIFKit) because App Intents metadata extraction requires the file to be in the app module.
+The macOS app includes App Intents (Shortcuts): Find GIFs, Random GIF, Upload GIFs/Images/Videos. The `GIFLobsterIntents.swift` file is duplicated between macOS and iOS (not shared via GIFKit) because App Intents metadata extraction requires the file to be in the app module.

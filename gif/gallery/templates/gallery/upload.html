@@ -1,5 +1,5 @@
 {% extends "gallery/base.html" %}
-{% block title %}Upload GIFs{% endblock %}
+{% block title %}Upload{% endblock %}
 {% block content %}
 <div class="navbar bg-base-100 shadow-sm px-4">
     <div class="flex-1">
@@ -34,13 +34,14 @@
         <div id="drop-zone"
              class="border-2 border-dashed border-base-content/20 rounded-xl p-8 text-center cursor-pointer
                     hover:border-primary/50 transition-colors">
-            <p class="opacity-50">Drag &amp; drop GIFs or videos here, or click to select</p>
+            <p class="opacity-50">Drag &amp; drop GIFs, images, or videos here, or click to select</p>
             <p class="mt-2 text-xs opacity-40">
                 Videos (MP4, MOV, MKV) up to {{ max_video_seconds }} seconds are converted to GIF.
                 Longer clips are rejected.
+                Images (HEIF, PNG, JPEG, WebP) are rescaled to {{ max_image_dimension }} px and stored as PNG or JPEG.
             </p>
             <input type="file" name="files" id="file-input" multiple
-                   accept="image/gif,.gif,video/mp4,video/quicktime,video/x-matroska,.mp4,.mov,.mkv,.m4v,.webm" hidden>
+                   accept="image/gif,.gif,image/png,.png,image/jpeg,.jpg,.jpeg,image/webp,.webp,image/heif,.heif,.heic,video/mp4,video/quicktime,video/x-matroska,.mp4,.mov,.mkv,.m4v,.webm" hidden>
         </div>
 
         <div id="preview" class="grid grid-cols-[repeat(auto-fill,minmax(120px,1fr))] gap-2"></div>
@@ -51,6 +52,7 @@
 
 <script>
 const MAX_VIDEO_SECONDS = {{ max_video_seconds }};
+const MAX_IMAGE_DIMENSION = {{ max_image_dimension }};
 const dropZone = document.getElementById('drop-zone');
 const fileInput = document.getElementById('file-input');
 const preview = document.getElementById('preview');
@@ -80,6 +82,7 @@ fileInput.addEventListener('change', () => {
 const selectedFiles = new DataTransfer();
 
 const VIDEO_EXTS = ['.mp4', '.mov', '.mkv', '.m4v', '.webm'];
+const IMAGE_EXTS = ['.png', '.jpg', '.jpeg', '.webp', '.heic', '.heif'];
 
 function isGif(file) {
     return file.type === 'image/gif' || file.name.toLowerCase().endsWith('.gif');
@@ -88,6 +91,11 @@ function isGif(file) {
 function isVideo(file) {
     return file.type.startsWith('video/') ||
         VIDEO_EXTS.some(ext => file.name.toLowerCase().endsWith(ext));
+}
+
+function isImage(file) {
+    return (file.type.startsWith('image/') && !isGif(file)) ||
+        IMAGE_EXTS.some(ext => file.name.toLowerCase().endsWith(ext));
 }
 
 function makeCard(file, mediaEl, note) {
@@ -149,6 +157,20 @@ function addFiles(files) {
             video.addEventListener('error', () => {
                 reject(file, 'Unreadable video');
             });
+        } else if (isImage(file)) {
+            const img = document.createElement('img');
+            img.src = URL.createObjectURL(file);
+            img.addEventListener('error', () => {
+                // Formats the browser can't render (e.g. HEIF outside
+                // Safari) still upload fine — the server decodes them — so
+                // keep the file and just show its name.
+                URL.revokeObjectURL(img.src);
+                img.replaceWith(Object.assign(document.createElement('div'), {
+                    className: 'w-full py-6 text-xs text-center opacity-60 truncate px-1',
+                    textContent: file.name,
+                }));
+            });
+            accept(file, img);
         }
     }
 }

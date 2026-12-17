@@ -15,7 +15,7 @@ struct UploadSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Text("Upload GIFs")
+            Text("Upload")
                 .font(.headline)
 
             HStack {

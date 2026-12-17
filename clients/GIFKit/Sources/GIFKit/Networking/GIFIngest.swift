@@ -2,8 +2,8 @@ import Foundation
 import UniformTypeIdentifiers
 
 /// One item ready to upload: raw bytes, the filename to send, and the MIME
-/// type for the multipart part. May be a GIF or a short video the server
-/// transcodes to a GIF on upload.
+/// type for the multipart part. May be a GIF, a static image (the server
+/// re-encodes it), or a short video the server transcodes to a GIF on upload.
 public struct SharePayload: Identifiable, Sendable {
     public let id = UUID()
     public let filename: String
@@ -23,19 +23,25 @@ public struct SharePayload: Identifiable, Sendable {
 }
 
 /// Magic-byte sniffing and type mapping for the media the server accepts:
-/// GIFs and short videos (mp4/mov/mkv/webm). Mirrors the server's
-/// `_classify_upload` / `looks_like_video`.
+/// GIFs, static images (heif/png/jpg/webp), and short videos
+/// (mp4/mov/mkv/webm). Mirrors the server's `_classify_upload` /
+/// `looks_like_heif` / `looks_like_image` / `looks_like_video`.
 public enum UploadMedia {
     /// Container extensions the server transcodes to GIF.
     public static let videoExtensions: [String] = ["mp4", "mov", "mkv", "m4v", "webm"]
 
+    /// Image extensions the server accepts and re-encodes. Mirrors the
+    /// server's `IMAGE_EXTENSIONS`.
+    public static let imageExtensions: [String] = ["heif", "heic", "png", "jpg", "jpeg", "webp"]
+
     /// Content types to offer in file pickers (NSOpenPanel / `.fileImporter`):
-    /// GIFs plus the videos the server can transcode. `.movie` covers
-    /// mp4/mov/m4v; mkv/webm are added by extension since the system UTI
-    /// database may not map them.
+    /// GIFs, the still images the server re-encodes, plus the videos the
+    /// server can transcode. `.movie` covers mp4/mov/m4v and `.heif` covers
+    /// .heic (it conforms); mkv/webm/webp are added by extension since the
+    /// system UTI database may not map them.
     public static var pickerContentTypes: [UTType] {
-        var types: [UTType] = [.gif, .movie]
-        for ext in ["mkv", "webm"] {
+        var types: [UTType] = [.gif, .movie, .png, .jpeg, .heif]
+        for ext in ["mkv", "webm", "webp"] {
             if let type = UTType(filenameExtension: ext) { types.append(type) }
         }
         return types
@@ -44,6 +50,31 @@ public enum UploadMedia {
     public static func isGIF(_ data: Data) -> Bool {
         data.count >= 6
             && (data.prefix(6) == Data("GIF87a".utf8) || data.prefix(6) == Data("GIF89a".utf8))
+    }
+
+    /// ISO-BMFF ftyp major brands that mark HEIF/HEIC still images. Video
+    /// containers use the same ftyp box with different brands, so HEIF must
+    /// be checked before video. Mirrors the server's `_HEIF_BRANDS`.
+    static let heifBrands: [Data] = [
+        "heic", "heix", "hevc", "hevx",
+        "heim", "heis", "hevm", "hevs",
+        "mif1", "msf1", "avis",
+    ].map { Data($0.utf8) }
+
+    public static func isHEIF(_ data: Data) -> Bool {
+        data.count >= 12
+            && data.subdata(in: 4..<8) == Data("ftyp".utf8)
+            && heifBrands.contains(data.subdata(in: 8..<12))
+    }
+
+    /// PNG / JPEG / WebP magic bytes. HEIF is separate (`isHEIF`) because its
+    /// ftyp box overlaps video containers.
+    public static func isStaticImage(_ data: Data) -> Bool {
+        if isHEIF(data) { return true }
+        if data.count >= 8, data.prefix(8) == Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]) { return true }
+        if data.count >= 3, data.prefix(3) == Data([0xFF, 0xD8, 0xFF]) { return true }
+        if data.count >= 12, data.prefix(4) == Data("RIFF".utf8), data.subdata(in: 8..<12) == Data("WEBP".utf8) { return true }
+        return false
     }
 
     public static func isVideo(_ data: Data) -> Bool {
@@ -60,9 +91,20 @@ public enum UploadMedia {
     }
 
     /// A supported blob's preferred file extension and MIME type, or nil if
-    /// the bytes are neither a GIF nor a recognized video.
+    /// the bytes are none of GIF, a supported still image, or a recognized
+    /// video. HEIF is checked before video because both are ISO-BMFF files.
     public static func describe(_ data: Data) -> (ext: String, contentType: String)? {
         if isGIF(data) { return ("gif", "image/gif") }
+        if isHEIF(data) { return ("heic", "image/heif") }
+        if data.count >= 8, data.prefix(8) == Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]) {
+            return ("png", "image/png")
+        }
+        if data.count >= 3, data.prefix(3) == Data([0xFF, 0xD8, 0xFF]) {
+            return ("jpg", "image/jpeg")
+        }
+        if data.count >= 12, data.prefix(4) == Data("RIFF".utf8), data.subdata(in: 8..<12) == Data("WEBP".utf8) {
+            return ("webp", "image/webp")
+        }
         guard isVideo(data) else { return nil }
         if data.count >= 4 && data.prefix(4) == Data([0x1A, 0x45, 0xDF, 0xA3]) {
             return ("mkv", "video/x-matroska")
@@ -79,6 +121,10 @@ public enum UploadMedia {
     public static func contentType(forFilename name: String) -> String {
         switch (name as NSString).pathExtension.lowercased() {
         case "gif": return "image/gif"
+        case "png": return "image/png"
+        case "jpg", "jpeg": return "image/jpeg"
+        case "webp": return "image/webp"
+        case "heif", "heic": return "image/heif"
         case "mp4", "m4v": return "video/mp4"
         case "mov": return "video/quicktime"
         case "mkv": return "video/x-matroska"
@@ -94,7 +140,7 @@ public enum GIFIngestError: LocalizedError {
 
     public var errorDescription: String? {
         switch self {
-        case .unsupported(let source): "\(source) isn't a GIF or a supported video."
+        case .unsupported(let source): "\(source) isn't a GIF, image, or supported video."
         case .unreadable(let source): "Couldn't read \(source)."
         }
     }
@@ -140,12 +186,16 @@ public enum GIFIngest {
             return SharePayload(filename: mediaFilename(suggested: provider.suggestedName, ext: ext),
                                 data: data, contentType: described.contentType)
         }
-        // Any other image flavor: accept only if the bytes are a GIF.
+        // Any other image flavor (JPEG/PNG/HEIF from Photos or drags): the
+        // server re-encodes stills, so accept whatever its sniffer knows.
         if provider.hasItemConformingToTypeIdentifier(UTType.image.identifier) {
             let data = try await loadData(provider, type: UTType.image.identifier)
-            guard UploadMedia.isGIF(data) else { throw GIFIngestError.unsupported(sourceName(of: provider)) }
-            return SharePayload(filename: gifFilename(suggested: provider.suggestedName), data: data,
-                                contentType: "image/gif")
+            guard let described = UploadMedia.describe(data),
+                  !described.contentType.hasPrefix("video/") else {
+                throw GIFIngestError.unsupported(sourceName(of: provider))
+            }
+            return SharePayload(filename: mediaFilename(suggested: provider.suggestedName, ext: described.ext),
+                                data: data, contentType: described.contentType)
         }
         throw GIFIngestError.unreadable(sourceName(of: provider))
     }
@@ -174,7 +224,8 @@ public enum GIFIngest {
     // MARK: - Helpers
 
     /// Builds a payload from raw bytes, choosing filename/content-type by
-    /// sniffing. Throws if the bytes are neither GIF nor supported video.
+    /// sniffing. Throws if the bytes are none of GIF, a supported still
+    /// image, or a supported video.
     private static func payload(from data: Data, name: String, source: String) throws -> SharePayload {
         if UploadMedia.isGIF(data) {
             return SharePayload(filename: gifFilename(suggested: name), data: data, contentType: "image/gif")

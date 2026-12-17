@@ -125,6 +125,16 @@ VIDEO_MAX_DURATION_SECONDS = int(os.environ.get('VIDEO_MAX_DURATION_SECONDS', 10
 VIDEO_MAX_WIDTH = int(os.environ.get('VIDEO_MAX_WIDTH', 640))
 FFMPEG_TIMEOUT_SECONDS = int(os.environ.get('FFMPEG_TIMEOUT_SECONDS', 120))
 
+# Static image uploads (heif/heic/png/jpg/webp) are re-encoded for web use:
+# the longest side is capped at IMAGE_MAX_DIMENSION pixels (never upscaled),
+# images with real alpha-channel data are stored as PNG, everything else
+# becomes a JPEG. HEIF decoding requires the pillow-heif package.
+IMAGE_MAX_DIMENSION = int(os.environ.get('IMAGE_MAX_DIMENSION', 1536))
+# Declared-size cap checked before decoding: a tiny, highly compressed PNG can
+# otherwise expand to gigabytes. 64M pixels admits 48MP phone and 61MP camera
+# photos (decoding one still takes up to ~256 MB, briefly).
+IMAGE_MAX_PIXELS = int(os.environ.get('IMAGE_MAX_PIXELS', 64_000_000))
+
 # Sign-in throttling (cache-backed, per process). Limits are per username and
 # per client IP over a rolling window; a successful sign-in clears both.
 LOGIN_THROTTLE_USER_ATTEMPTS = int(os.environ.get('LOGIN_THROTTLE_USER_ATTEMPTS', 5))

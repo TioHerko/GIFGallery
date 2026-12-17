@@ -71,7 +71,7 @@ struct GalleryView: View {
                         .padding()
                     }
                 }
-                .onDrop(of: [.gif, .movie, .fileURL, .url], isTargeted: nil) { providers in
+                .onDrop(of: [.gif, .image, .movie, .fileURL, .url], isTargeted: nil) { providers in
                     handleDrop(providers)
                     return true
                 }
@@ -208,7 +208,7 @@ struct GalleryView: View {
                 }
             }
             if payloads.isEmpty {
-                flash(firstError ?? "Nothing dropped was a GIF or supported video.")
+                flash(firstError ?? "Nothing dropped was a GIF, image, or supported video.")
                 return
             }
             stagedPayloads.append(contentsOf: payloads)

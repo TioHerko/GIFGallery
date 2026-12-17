@@ -76,7 +76,7 @@ struct UploadSheet: View {
                             .foregroundStyle(.orange)
                     }
                 } footer: {
-                    Text("Short videos (MP4, MOV, MKV) are converted to GIFs on upload.")
+                    Text("Short videos (MP4, MOV, MKV) are converted to GIFs on upload. Images (HEIF, PNG, JPEG, WebP) are rescaled and stored as PNG or JPEG.")
                 }
 
                 Section("Details") {
@@ -93,7 +93,7 @@ struct UploadSheet: View {
                     }
                 }
             }
-            .navigationTitle("Upload GIFs")
+            .navigationTitle("Upload")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -167,8 +167,9 @@ struct UploadSheet: View {
             guard let dir = ensureStagingDir() else { return }
             let maxSeconds = await viewModel.videoMaxDurationSeconds()
             for item in items {
-                // Sniff the bytes so only server-acceptable media (GIF or a
-                // supported video) is staged, and name it by its real type.
+                // Sniff the bytes so only server-acceptable media (GIF,
+                // a still image, or a supported video) is staged, and name
+                // it by its real type.
                 guard let data = try? await item.loadTransferable(type: Data.self),
                       let described = UploadMedia.describe(data)
                 else {

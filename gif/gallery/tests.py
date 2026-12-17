@@ -111,6 +111,304 @@ class UploadValidationTests(TestCase):
         self.assertEqual(response.status_code, 401)
 
 
+def _image_bytes(fmt, size=(200, 100), mode="RGB"):
+    """Encode a flat test image in the given Pillow format."""
+    from io import BytesIO
+
+    if mode == "RGBA":
+        color = (200, 100, 50, 255)
+    elif mode == "L":
+        color = 128
+    else:
+        color = (200, 100, 50)
+    out = BytesIO()
+    Image.new(mode, size, color).save(out, format=fmt)
+    return out.getvalue()
+
+
+def _png_bytes_with_alpha(size=(200, 100)):
+    """A PNG whose alpha channel actually contains a transparent pixel."""
+    from io import BytesIO
+
+    im = Image.new("RGBA", size, (200, 100, 50, 255))
+    im.putpixel((0, 0), (0, 0, 0, 0))
+    out = BytesIO()
+    im.save(out, format="PNG")
+    return out.getvalue()
+
+
+def _display_p3_icc():
+    """A Display P3 ICC profile: Pillow's built-in sRGB profile with its
+    colorants swapped for Display P3's (D50-adapted, as in Apple's profile).
+    P3 shares sRGB's white point and transfer curve, so the primaries are
+    the whole difference. Built at runtime because the system profile isn't
+    available on Linux CI."""
+    import struct
+
+    from PIL import ImageCms
+
+    icc = bytearray(
+        ImageCms.ImageCmsProfile(ImageCms.createProfile("sRGB")).tobytes()
+    )
+    count = struct.unpack(">I", icc[128:132])[0]
+    offsets = {
+        bytes(icc[132 + 12 * i:136 + 12 * i]):
+            struct.unpack(">I", icc[136 + 12 * i:140 + 12 * i])[0]
+        for i in range(count)
+    }
+    colorants = {
+        b"rXYZ": (0.5151, 0.2412, -0.0011),
+        b"gXYZ": (0.2920, 0.6922, 0.0419),
+        b"bXYZ": (0.1571, 0.0666, 0.7841),
+    }
+    for sig, xyz in colorants.items():
+        off = offsets[sig] + 8  # skip the 'XYZ ' type and reserved bytes
+        icc[off:off + 12] = struct.pack(">iii", *(round(v * 65536) for v in xyz))
+    icc[84:100] = bytes(16)  # profile ID (MD5) no longer matches; clear it
+    return bytes(icc)
+
+
+@override_settings(MEDIA_ROOT=TEMP_MEDIA)
+class ImageUploadTests(TestCase):
+    def setUp(self):
+        self.user = User.objects.create_user("u", password="pw")
+        self.client.force_login(self.user)
+
+    def upload(self, name, content):
+        response = self.client.post(
+            "/upload/",
+            {"files": SimpleUploadedFile(name, content)},
+            headers={"x-requested-with": "XMLHttpRequest"},
+        )
+        self.assertEqual(response.status_code, 200)
+        return Gif.objects.get()
+
+    def test_jpeg_upload_stored_as_jpeg_and_tagged_image(self):
+        gif = self.upload("photo.jpg", _image_bytes("JPEG"))
+        self.assertTrue(gif.file.name.endswith(".jpg"))
+        self.assertEqual([t.name for t in gif.tags.all()], ["image"])
+        with Image.open(gif.file.path) as im:
+            self.assertEqual(im.format, "JPEG")
+
+    def test_png_without_alpha_becomes_jpeg(self):
+        gif = self.upload("flat.png", _image_bytes("PNG"))
+        self.assertTrue(gif.file.name.endswith(".jpg"))
+
+    def test_png_with_fully_opaque_alpha_becomes_jpeg(self):
+        # RGBA mode, but every alpha value is 255 — no data worth PNG's size.
+        gif = self.upload("opaque.png", _image_bytes("PNG", mode="RGBA"))
+        self.assertTrue(gif.file.name.endswith(".jpg"))
+
+    def test_png_with_real_alpha_stored_as_png(self):
+        gif = self.upload("alpha.png", _png_bytes_with_alpha())
+        self.assertTrue(gif.file.name.endswith(".png"))
+        with Image.open(gif.file.path) as im:
+            self.assertEqual(im.format, "PNG")
+            self.assertIn("A", im.getbands())
+
+    def test_large_image_rescaled_to_max_dimension(self):
+        gif = self.upload("huge.jpg", _image_bytes("JPEG", size=(3000, 2000)))
+        with Image.open(gif.file.path) as im:
+            self.assertEqual(im.size, (1536, 1024))
+
+    def test_small_image_not_upscaled(self):
+        gif = self.upload("small.jpg", _image_bytes("JPEG", size=(100, 50)))
+        with Image.open(gif.file.path) as im:
+            self.assertEqual(im.size, (100, 50))
+
+    def test_webp_upload_accepted(self):
+        gif = self.upload("pic.webp", _image_bytes("WEBP"))
+        self.assertTrue(gif.file.name.endswith(".jpg"))
+
+    def test_heif_upload_accepted(self):
+        try:
+            from pillow_heif import register_heif_opener
+
+            register_heif_opener()
+        except ImportError:
+            self.skipTest("pillow-heif not installed")
+        from io import BytesIO
+
+        out = BytesIO()
+        Image.new("RGB", (300, 200), (10, 20, 30)).save(out, format="HEIF")
+        gif = self.upload("photo.heic", out.getvalue())
+        self.assertTrue(gif.file.name.endswith(".jpg"))
+        with Image.open(gif.file.path) as im:
+            self.assertEqual(im.format, "JPEG")
+
+    def test_animated_webp_rejected(self):
+        from io import BytesIO
+
+        frames = [Image.new("RGB", (50, 50), (i * 40, 0, 0)) for i in range(2)]
+        out = BytesIO()
+        frames[0].save(
+            out,
+            format="WEBP",
+            save_all=True,
+            append_images=frames[1:],
+            duration=100,
+            loop=0,
+        )
+        response = self.client.post(
+            "/upload/",
+            {"files": SimpleUploadedFile("anim.webp", out.getvalue())},
+            headers={"x-requested-with": "XMLHttpRequest"},
+        )
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("animated", response.json()["errors"][0])
+        self.assertEqual(Gif.objects.count(), 0)
+
+    def test_truncated_png_rejected(self):
+        response = self.client.post(
+            "/upload/",
+            {"files": SimpleUploadedFile("broken.png", b"\x89PNG\r\n\x1a\n" + b"junk" * 10)},
+            headers={"x-requested-with": "XMLHttpRequest"},
+        )
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(Gif.objects.count(), 0)
+
+    def test_wide_image_upload_creates_thumbnail(self):
+        gif = self.upload("wide.jpg", _image_bytes("JPEG", size=(800, 400)))
+        self.assertTrue(gif.thumbnail.name, "thumbnail was not attached")
+
+    def test_served_image_has_matching_content_type(self):
+        gif = self.upload("photo.jpg", _image_bytes("JPEG"))
+        response = self.client.get(f"/gif/{gif.id}.gif")
+
+        async def drain():
+            return b"".join([chunk async for chunk in response.streaming_content])
+
+        async_to_sync(drain)()
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response["Content-Type"], "image/jpeg")
+        self.assertIn("photo.jpg", response["Content-Disposition"])
+
+    def test_oversized_canvas_rejected_before_decoding(self):
+        # A flat 9400x9400 PNG is ~270 KB on the wire but decodes to
+        # ~750 MB, so the cap is checked against the header before decoding.
+        with self.settings(IMAGE_MAX_PIXELS=1000 * 1000):
+            response = self.client.post(
+                "/upload/",
+                {"files": SimpleUploadedFile(
+                    "bomb.png", _image_bytes("PNG", size=(1001, 1000))
+                )},
+                headers={"x-requested-with": "XMLHttpRequest"},
+            )
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("pixels", response.json()["errors"][0])
+        self.assertEqual(Gif.objects.count(), 0)
+
+    def test_large_jpeg_decoded_at_reduced_scale_keeps_quality_bound(self):
+        # JPEG draft decoding must never drop below the target size.
+        gif = self.upload("big.jpg", _image_bytes("JPEG", size=(6200, 3100)))
+        with Image.open(gif.file.path) as im:
+            self.assertEqual(im.size, (1536, 768))
+
+    def test_exif_orientation_applied(self):
+        from io import BytesIO
+
+        exif = Image.Exif()
+        exif[0x0112] = 6  # rotate 90° CW on display
+        out = BytesIO()
+        Image.new("RGB", (200, 100), (1, 2, 3)).save(out, format="JPEG", exif=exif)
+        gif = self.upload("rotated.jpg", out.getvalue())
+        with Image.open(gif.file.path) as im:
+            self.assertEqual(im.size, (100, 200))
+            self.assertFalse(im.getexif(), "EXIF (e.g. GPS) must be stripped")
+
+    def test_display_p3_converted_to_untagged_srgb(self):
+        from io import BytesIO
+
+        p3 = _display_p3_icc()
+        cases = (
+            ("JPEG", "RGB", (200, 100, 50), "p3.jpg"),
+            ("PNG", "RGBA", (200, 100, 50, 128), "p3.png"),
+        )
+        for fmt, mode, color, name in cases:
+            with self.subTest(fmt=fmt):
+                Gif.objects.all().delete()
+                out = BytesIO()
+                Image.new(mode, (400, 200), color).save(
+                    out, format=fmt, icc_profile=p3
+                )
+                gif = self.upload(name, out.getvalue())
+                for path in (gif.file.path, gif.thumbnail.path):
+                    with Image.open(path) as im:
+                        self.assertNotIn("icc_profile", im.info)
+                        pixel = im.getpixel((10, 10))
+                    # P3 (200, 100, 50) is (215, 93, 31) in sRGB: the same
+                    # color needs more saturated sRGB values.
+                    self.assertAlmostEqual(pixel[0], 215, delta=3)
+                    self.assertAlmostEqual(pixel[1], 93, delta=3)
+                    self.assertAlmostEqual(pixel[2], 31, delta=3)
+                    if mode == "RGBA":
+                        self.assertEqual(pixel[3], 128)
+
+    def test_srgb_tagged_image_stored_untagged(self):
+        from io import BytesIO
+
+        from PIL import ImageCms
+
+        icc = ImageCms.ImageCmsProfile(ImageCms.createProfile("sRGB")).tobytes()
+        out = BytesIO()
+        Image.new("RGB", (50, 50), (200, 30, 30)).save(
+            out, format="PNG", icc_profile=icc
+        )
+        gif = self.upload("srgb.png", out.getvalue())
+        with Image.open(gif.file.path) as im:
+            self.assertNotIn("icc_profile", im.info)
+            for got, want in zip(im.getpixel((10, 10)), (200, 30, 30)):
+                self.assertAlmostEqual(got, want, delta=3)
+
+    def test_mismatched_icc_profile_dropped(self):
+        # A profile for another color space (here Lab) on RGB pixels would
+        # make browsers misrender the image.
+        from io import BytesIO
+
+        from PIL import ImageCms
+
+        lab = ImageCms.ImageCmsProfile(ImageCms.createProfile("LAB")).tobytes()
+        out = BytesIO()
+        Image.new("RGB", (50, 50)).save(out, format="JPEG", icc_profile=lab)
+        gif = self.upload("odd.jpg", out.getvalue())
+        with Image.open(gif.file.path) as im:
+            self.assertNotIn("icc_profile", im.info)
+
+    def test_cmyk_jpeg_converted_to_rgb(self):
+        from io import BytesIO
+
+        out = BytesIO()
+        Image.new("CMYK", (50, 50), (0, 255, 255, 0)).save(out, format="JPEG")
+        gif = self.upload("print.jpg", out.getvalue())
+        with Image.open(gif.file.path) as im:
+            self.assertEqual(im.mode, "RGB")
+            red, green, blue = im.getpixel((25, 25))
+            self.assertGreater(red, 200)
+            self.assertLess(max(green, blue), 50)
+            self.assertNotIn("icc_profile", im.info)
+
+    def test_photo_thumbnail_is_jpeg_not_gif(self):
+        gif = self.upload("wide.jpg", _image_bytes("JPEG", size=(800, 400)))
+        self.assertTrue(gif.thumbnail.name.endswith(".jpg"))
+        with Image.open(gif.thumbnail.path) as im:
+            self.assertEqual(im.format, "JPEG")
+            self.assertEqual(im.size, (320, 160))
+        response = self.client.get(f"/thumb/{gif.id}.gif")
+
+        async def drain():
+            return b"".join([chunk async for chunk in response.streaming_content])
+
+        async_to_sync(drain)()
+        self.assertEqual(response["Content-Type"], "image/jpeg")
+
+    def test_transparent_png_thumbnail_keeps_alpha(self):
+        gif = self.upload("wide-alpha.png", _png_bytes_with_alpha(size=(800, 400)))
+        self.assertTrue(gif.thumbnail.name.endswith(".png"))
+        with Image.open(gif.thumbnail.path) as im:
+            self.assertEqual(im.format, "PNG")
+            self.assertIn("A", im.getbands())
+
+
 @override_settings(MEDIA_ROOT=TEMP_MEDIA)
 class OwnerBackfillMigrationTests(TestCase):
     """Migration 0007 hands pre-multi-user (ownerless) GIFs to the original
@@ -669,7 +967,11 @@ class APIConfigTests(TestCase):
     def test_requires_auth(self):
         self.assertEqual(self.client.get("/api/config/").status_code, 401)
 
-    @override_settings(VIDEO_MAX_DURATION_SECONDS=10, VIDEO_MAX_WIDTH=640)
+    @override_settings(
+        VIDEO_MAX_DURATION_SECONDS=10,
+        VIDEO_MAX_WIDTH=640,
+        IMAGE_MAX_DIMENSION=1536,
+    )
     def test_reports_limits(self):
         token, raw = APIToken.create_token(self.user, name="t")
         response = self.client.get(
@@ -682,6 +984,9 @@ class APIConfigTests(TestCase):
         self.assertIn("mp4", body["video_extensions"])
         self.assertTrue(all("." not in ext for ext in body["video_extensions"]))
         self.assertGreater(body["max_upload_bytes"], 0)
+        self.assertEqual(body["image_max_dimension"], 1536)
+        self.assertIn("png", body["image_extensions"])
+        self.assertIn("heif", body["image_extensions"])
 
 
 class VideoSniffTests(TestCase):
@@ -716,7 +1021,7 @@ class VideoUploadTests(TestCase):
         response = self.upload("notes.txt", b"just some text, definitely not media")
         self.assertEqual(response.status_code, 400)
         self.assertIn(
-            "not a GIF or supported video", response.json()["errors"][0]
+            "not a GIF, image, or supported video", response.json()["errors"][0]
         )
         self.assertEqual(Gif.objects.count(), 0)
 

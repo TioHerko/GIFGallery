@@ -7,6 +7,8 @@ from django.core.files.base import ContentFile
 from PIL import Image, ImageSequence
 from pygifsicle import optimize
 
+from .images import JPEG_QUALITY, file_extension_for
+
 logger = logging.getLogger(__name__)
 
 THUMB_MAX_WIDTH = 320
@@ -44,10 +46,32 @@ def gif_limit_error(fileobj):
     return None
 
 
+def _static_thumbnail_bytes(im, new_size):
+    """Scale a stored still image (always the JPEG or PNG that
+    ``images.convert_upload_to_image`` wrote) and re-encode it in the same
+    format, keeping its color profile. A GIF thumbnail would squeeze a photo
+    into 256 colors."""
+    fmt = im.format  # convert() below returns an image with no format
+    icc = im.info.get("icc_profile")
+    if im.mode == "P":
+        # Pillow silently downgrades palette resizes to nearest-neighbor.
+        im = im.convert("RGBA")
+    small = im.resize(new_size, Image.LANCZOS)
+    out = BytesIO()
+    if fmt == "PNG":
+        small.save(out, format="PNG", icc_profile=icc)
+    else:
+        if small.mode not in ("RGB", "L"):
+            small = small.convert("RGB")
+        small.save(out, format="JPEG", quality=JPEG_QUALITY, icc_profile=icc)
+    return out.getvalue()
+
+
 def generate_thumbnail_bytes(src_path, max_width=THUMB_MAX_WIDTH):
-    """Return animated-GIF bytes scaled to ``max_width`` (preserving frame
-    timing and loop count), or ``None`` if the source is already small enough
-    or generation fails."""
+    """Return thumbnail bytes scaled to ``max_width``, or ``None`` if the
+    source is already small enough or generation fails. GIFs get an animated
+    GIF (preserving frame timing and loop count); stored still images get a
+    thumbnail in their own format (JPEG or PNG)."""
     try:
         with Image.open(src_path) as im:
             width, height = im.size
@@ -68,6 +92,9 @@ def generate_thumbnail_bytes(src_path, max_width=THUMB_MAX_WIDTH):
 
             scale = max_width / width
             new_size = (max_width, max(1, round(height * scale)))
+
+            if im.format != "GIF":
+                return _static_thumbnail_bytes(im, new_size)
 
             # Halve the frame rate: keep every other frame and roll the
             # dropped frame's duration into the previous kept frame so
@@ -112,13 +139,17 @@ def generate_thumbnail_bytes(src_path, max_width=THUMB_MAX_WIDTH):
 
 
 def thumbnail_filename(gif):
-    """Stable thumbnail filename derived from the GIF id."""
-    return f"{gif.id}.gif"
+    """Stable thumbnail filename derived from the GIF id, with the stored
+    file's extension (thumbnails share their source's format)."""
+    return f"{gif.id}{file_extension_for(gif.file.name)}"
 
 
 def optimize_in_place(path):
     """Best-effort gifsicle pass: don't fail if gifsicle is missing (dev
-    machines) or chokes on the file."""
+    machines) or chokes on the file. Non-GIF files are left alone; gifsicle
+    only understands GIFs."""
+    if not str(path).lower().endswith(".gif"):
+        return
     try:
         optimize(path)
     except Exception:
